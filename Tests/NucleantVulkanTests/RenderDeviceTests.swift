@@ -163,6 +163,69 @@ private func writtenTexture(
         slot.destroyResources(device: device)
     }
 
+    /// `beforeSubmit` runs once for a render that has work, in the order
+    /// added, after every slot's update and before the device's submission
+    /// — and not at all for a render with nothing to record.
+    @Test func beforeSubmitRunsOnceBetweenTheUpdatesAndTheSubmission() throws {
+        let device = try VulkanRenderDevice<MetalTestSlot>()
+        let first = try writtenTexture(testPixels(seed: 1), on: device)
+        let second = try writtenTexture(testPixels(seed: 2), on: device)
+        let slots: [MetalTestSlot] = [.new(id: 1, context: .texture(first)), .new(id: 2, context: .texture(second))]
+
+        final class Seen { var calls: [String] = []; var published: [Bool] = []; var submitted: [UInt64] = [] }
+        let seen = Seen()
+        device.beforeSubmit.append { [unowned device] in
+            seen.calls.append("a")
+            // Each update publishes its node: both have run.
+            seen.published.append(device.readable.contains(1) && device.readable.contains(2))
+            seen.submitted.append(device.submitted)
+        }
+        device.beforeSubmit.append { seen.calls.append("b") }
+
+        let before = device.submitted
+        device.render(slots)
+        #expect(seen.calls == ["a", "b"])
+        #expect(seen.published == [true])
+        // Not submitted yet when it ran; submitted once after.
+        #expect(seen.submitted == [before])
+        #expect(device.submitted == before + 1)
+
+        // Nothing to record: no update, no submission, no call.
+        for slot in slots { slot.needsRender = false }
+        device.render(slots)
+        #expect(seen.calls == ["a", "b"])
+
+        // One slot with work is a render like any other.
+        slots[1].needsRender = true
+        device.render(slots)
+        #expect(seen.calls == ["a", "b", "a", "b"])
+
+        for slot in slots { slot.destroyResources(device: device) }
+    }
+
+    /// A window's frame runs it too: its node work goes through the
+    /// device's render.
+    @Test func beforeSubmitRunsForAWindowsFrame() throws {
+        let device = try VulkanRenderDevice<MetalTestSlot>()
+        let engine = try VulkanRenderEngine<MetalTestSlot>(device: device, metalLayer: makeLayer(width: 64, height: 64))
+        let node = try writtenTexture(testPixels(seed: 4), on: device)
+        engine.replace(id: 1, with: .texture(node))
+        let slot = try #require(engine.node(withId: 1))
+
+        final class Count { var value = 0 }
+        let count = Count()
+        device.beforeSubmit.append { count.value += 1 }
+
+        for _ in 0..<3 { engine.drawFrame(1.0 / 60.0) }
+        #expect(count.value == 3)
+        slot.needsRender = false
+        engine.drawFrame(1.0 / 60.0)
+        #expect(count.value == 3)
+
+        engine.remove(id: 1)
+        node.destroyResources(device)
+    }
+
     /// A window's frame is two submissions when a node needs rendering —
     /// the device's node work, then the composite — and the composite's
     /// alone when none does: what was published is still shown.
