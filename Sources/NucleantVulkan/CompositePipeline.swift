@@ -9,6 +9,7 @@ public final class CompositePipeline {
 
     private let device:         VkDevice
     private let slotCount:      Int
+    private let pipelineCache:  VkPipelineCache?
 
     private var setLayout:      VkDescriptorSetLayout?
     private var pipelineLayout: VkPipelineLayout?
@@ -19,15 +20,18 @@ public final class CompositePipeline {
     ///   - renderPass: the VkRenderPass this pipeline draws into (swapchain subpass)
     ///   - vertSPIRV:  full-screen-quad vertex shader — positions from gl_VertexIndex, no VBO
     ///   - fragSPIRV:  composite fragment shader — samples all N slot images and blends them
+    ///   - pipelineCache: the device's (`VulkanRenderDevice.pipelineCache`), or none
     public init(
         context:    VulkanContext,
         slotCount:  Int,
         renderPass: VkRenderPass,
         vertSPIRV:  [UInt32],
-        fragSPIRV:  [UInt32]
+        fragSPIRV:  [UInt32],
+        pipelineCache: VkPipelineCache? = nil
     ) throws {
         self.device         = context.device
         self.slotCount      = slotCount
+        self.pipelineCache  = pipelineCache
         try createSampler()
         try createDescriptorSetLayout()
         try createPipelineLayout()
@@ -199,7 +203,7 @@ public final class CompositePipeline {
                         info.renderPass          = renderPass
                         info.subpass             = 0
                         info.basePipelineIndex   = -1
-                        guard vkCreateGraphicsPipelines(device, nil, 1, &info, nil, &pipeline) == VK_SUCCESS else {
+                        guard vkCreateGraphicsPipelines(device, pipelineCache, 1, &info, nil, &pipeline) == VK_SUCCESS else {
                             throw VulkanCoreError.pipeline
                         }
                     }}}}}}}}

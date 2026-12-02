@@ -74,6 +74,7 @@ public final class TexGenComputePipeline {
     private let device: VkDevice
     private let imageCount: Int
     private let descriptorPool: VkDescriptorPool
+    private let pipelineCache: VkPipelineCache?
 
     private var shaderModule: VkShaderModule?
     private var pipeline: VkPipeline?
@@ -82,10 +83,12 @@ public final class TexGenComputePipeline {
 
     /// - Parameter computeSPIRV: compiled SPIR-V words for the `.comp` shader,
     ///   produced by `SulphurShader.VKShaderCompiler` and injected here.
-    public init(context: VulkanContext, computeSPIRV: [UInt32]) throws {
+    /// - Parameter pipelineCache: the device's pipeline cache, or none.
+    public init(context: VulkanContext, computeSPIRV: [UInt32], pipelineCache: VkPipelineCache? = nil) throws {
         self.device = context.device
         self.imageCount = context.imageCount
         self.descriptorPool = context.descriptorPool
+        self.pipelineCache = pipelineCache
 
         try createDescriptorSetLayout()
         try createPipelineLayout()
@@ -153,7 +156,7 @@ public final class TexGenComputePipeline {
             info.layout = pipelineLayout
             info.basePipelineIndex = -1
 
-            guard vkCreateComputePipelines(device, nil, 1, &info, nil, &pipeline) == VK_SUCCESS else {
+            guard vkCreateComputePipelines(device, pipelineCache, 1, &info, nil, &pipeline) == VK_SUCCESS else {
                 throw VulkanCoreError.pipeline
             }
         }
