@@ -15,7 +15,9 @@ import Observation
 ///
 /// `@Observable` for the same reason as the other nodes: the owning
 /// `RenderNode` slot tracks `dirty` / the compute trio, so a `write`
-/// or a pipeline swap re-renders on its own.
+/// or a pipeline swap re-renders on its own. Only those are tracked: the
+/// rest is read on every frame — the same split as `ImageNode`, for the
+/// same reason.
 ///
 /// Threading contract: `write` and the device's renders must share a
 /// thread (everything runs on main today). `write` only touches the
@@ -32,8 +34,8 @@ public final class PixelBufferShaderNode<ContainerNode: RenderContainerNode>: Vu
     
     /// Size of `image` — the surface shaders and the composite see.
     /// This is `sourceWidth/Height × scale`.
-    public var width:  UInt32
-    public var height: UInt32
+    @ObservationIgnored public var width:  UInt32
+    @ObservationIgnored public var height: UInt32
     
     /// Content resolution the producer `write`s (e.g. 256×240 for a NES).
     /// With `scale` > 1 the upload path nearest-blits these pixels up
@@ -43,11 +45,11 @@ public final class PixelBufferShaderNode<ContainerNode: RenderContainerNode>: Vu
     public let sourceHeight: UInt32
     public let scale:        UInt32
     
-    public var image:     VkImage
-    public var imageView: VkImageView
+    @ObservationIgnored public var image:     VkImage
+    @ObservationIgnored public var imageView: VkImageView
     /// The allocation backing `image` — carried for whoever tears the
     /// node down, same contract as `ThorShaderNode.memory`.
-    public var memory:    VkDeviceMemory?
+    @ObservationIgnored public var memory:    VkDeviceMemory?
     
     /// Intermediate upload target at source resolution — the blit source
     /// feeding `image`. Nil at scale 1, where staging copies straight
@@ -56,7 +58,7 @@ public final class PixelBufferShaderNode<ContainerNode: RenderContainerNode>: Vu
     public let uploadMemory: VkDeviceMemory?
     /// Vulkan-tracked layout of `uploadImage`, same stale-oldLayout
     /// contract as `currentLayout`.
-    var uploadLayout: VkImageLayout = VK_IMAGE_LAYOUT_UNDEFINED
+    @ObservationIgnored var uploadLayout: VkImageLayout = VK_IMAGE_LAYOUT_UNDEFINED
     
     /// Host-visible upload buffer, one slice per frame-in-flight so the
     /// CPU never rewrites bytes an in-flight copy still reads. Mapped
@@ -82,12 +84,12 @@ public final class PixelBufferShaderNode<ContainerNode: RenderContainerNode>: Vu
     /// stale-oldLayout contract as `ThorShaderNode.currentLayout`.
     /// Starts UNDEFINED: nothing has ever been uploaded, and the first
     /// upload overwrites every texel, so discarding is fine.
-    var currentLayout: VkImageLayout = VK_IMAGE_LAYOUT_UNDEFINED
+    @ObservationIgnored var currentLayout: VkImageLayout = VK_IMAGE_LAYOUT_UNDEFINED
     
     /// False until the first `write` — the engine keeps the node out of
     /// the composite until there are real pixels, the same way an
     /// `OGLShaderNode` stays unpublished without a pipeline.
-    public private(set) var hasContent: Bool = false
+    @ObservationIgnored public private(set) var hasContent: Bool = false
     
     /// CPU-side backing store the producer writes into. Ignored by
     /// Observation on purpose: a 240p frame is ~61k pixels a frame, and

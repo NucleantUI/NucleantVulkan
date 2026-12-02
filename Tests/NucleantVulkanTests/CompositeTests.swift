@@ -11,6 +11,7 @@
 //
 #if os(macOS)
 import Testing
+import Observation
 import CVulkan
 import VulkanCore
 import NucleantShader
@@ -257,6 +258,96 @@ private struct Target {
         vkDestroyPipeline(device.device, quad, nil)
         vkDestroyPipelineLayout(device.device, layout, nil)
         _ = composite
+    }
+}
+
+/// Whether a change made by `change` is heard by something that read what
+/// `read` reads.
+private func isTracked(_ read: () -> Void, _ change: () -> Void) -> Bool {
+    final class Heard: @unchecked Sendable { var value = false }
+    let heard = Heard()
+    withObservationTracking(read) { heard.value = true }
+    change()
+    return heard.value
+}
+
+/// A node tracks what its slot observes — `dirty` and the compute trio —
+/// and nothing of what is read on every frame it draws or is composited.
+@MainActor
+@Suite struct NodeTrackingTests {
+
+    /// A handle to set in place of none: a change is only heard when the
+    /// value is another one. Never used for anything.
+    private let handle = OpaquePointer(bitPattern: 0x10)
+
+    @Test func vertFragNodeTracksOnlyWhatItsSlotObserves() throws {
+        let device = try VulkanRenderDevice<MetalTestSlot>()
+        let target = try Target(on: device)
+        let pass = try ColorAttachmentPass(device: device.device, format: VK_FORMAT_B8G8R8A8_UNORM)
+        let node = try VertFragShaderNode<MetalTestSlot>(
+            width: 4, height: 4, image: target.image, imageView: target.view, pass: pass
+        )
+
+        #expect(isTracked({ _ = node.dirty }, { node.dirty.toggle() }))
+        #expect(isTracked({ _ = node.computePipeline }, { node.computePipeline = handle }))
+        #expect(isTracked({ _ = node.computeLayout }, { node.computeLayout = handle }))
+        #expect(isTracked({ _ = node.computeDescriptorSet }, { node.computeDescriptorSet = handle }))
+
+        #expect(!isTracked({ _ = node.vertexCount; _ = node.instanceCount },
+                           { node.vertexCount = 3; node.instanceCount = 9 }))
+        #expect(!isTracked({ _ = node.width; _ = node.height }, { node.width = 8; node.height = 8 }))
+        #expect(!isTracked({ _ = node.pipeline; _ = node.pipelineLayout; _ = node.descriptorSet },
+                           { node.pipeline = handle; node.pipelineLayout = handle; node.descriptorSet = handle }))
+        #expect(!isTracked({ _ = node.image; _ = node.imageView; _ = node.memory },
+                           { node.image = handle!; node.imageView = handle!; node.memory = handle }))
+        // The values set are the ones a draw reads.
+        #expect(node.vertexCount == 3 && node.instanceCount == 9 && node.width == 8)
+        #expect(node.pipeline == handle && node.imageView == handle)
+
+        vkDestroyFramebuffer(device.device, node.framebuffer, nil)
+        target.destroy(on: device)
+    }
+
+    @Test func pixelBufferNodeTracksOnlyWhatItsSlotObserves() throws {
+        let device = try VulkanRenderDevice<MetalTestSlot>()
+        let node = try device.makePixelBufferNode(width: 4, height: 4)
+
+        #expect(isTracked({ _ = node.dirty }, { node.dirty.toggle() }))
+        #expect(isTracked({ _ = node.computePipeline }, { node.computePipeline = handle }))
+
+        // A first write: content from none, on a node already dirty.
+        #expect(!node.hasContent)
+        #expect(!isTracked({ _ = node.hasContent }, { node.write(rgba: [UInt32](repeating: 0xFF00_00FF, count: 16)) }))
+        #expect(node.hasContent)
+        let image = node.image, imageView = node.imageView, memory = node.memory
+        #expect(!isTracked({ _ = node.width; _ = node.height; _ = node.image; _ = node.imageView; _ = node.memory },
+                           { node.width = 5; node.height = 5; node.image = handle!; node.imageView = handle!; node.memory = handle }))
+        #expect(node.width == 5 && node.imageView == handle)
+        // Its own again, to be freed.
+        node.image = image
+        node.imageView = imageView
+        node.memory = memory
+
+        node.destroyResources(device)
+    }
+
+    @Test func computeNodeTracksItsSlotsAndItsInputs() throws {
+        let device = try VulkanRenderDevice<MetalTestSlot>()
+        let target = try Target(on: device)
+        let node = OGLShaderNode<MetalTestSlot>(
+            width: 4, height: 4, image: target.image, imageView: target.view, storageCapable: false
+        )
+
+        #expect(isTracked({ _ = node.dirty }, { node.dirty.toggle() }))
+        #expect(isTracked({ _ = node.computePipeline }, { node.computePipeline = handle }))
+        #expect(isTracked({ _ = node.descriptorsNeedRebind }, { node.descriptorsNeedRebind.toggle() }))
+        #expect(isTracked({ _ = node.textureInputs }, { node.register(image: target.image, imageView: target.view) }))
+
+        #expect(!isTracked({ _ = node.width; _ = node.height; _ = node.image; _ = node.imageView; _ = node.memory },
+                           { node.width = 8; node.height = 8; node.image = handle!; node.imageView = handle!; node.memory = handle }))
+        #expect(node.width == 8 && node.imageView == handle)
+
+        target.destroy(on: device)
     }
 }
 

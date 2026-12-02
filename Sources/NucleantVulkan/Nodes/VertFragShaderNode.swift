@@ -19,36 +19,42 @@ import Observation
 import VulkanCore
 @preconcurrency import CVulkan
 
+/// Only what the container observes (`dirty`, the compute trio) is
+/// tracked — the same split as `ImageNode`, for the same reason: the rest
+/// is read on every frame the node draws or is composited, and a tracked
+/// read of a generic class's property instantiates its key path each time.
+/// Whoever changes what the node draws — its pipeline, how many instances
+/// — marks the slot for rendering itself.
 @Observable
 public final class VertFragShaderNode<ContainerNode: RenderContainerNode>: VulkanRenderNode, @unchecked Sendable {
 
     public typealias Device = VulkanRenderDevice<ContainerNode>
 
-    public var width:  UInt32
-    public var height: UInt32
+    @ObservationIgnored public var width:  UInt32
+    @ObservationIgnored public var height: UInt32
 
-    public var image:     VkImage
-    public var imageView: VkImageView
+    @ObservationIgnored public var image:     VkImage
+    @ObservationIgnored public var imageView: VkImageView
     /// The allocation backing `image` — carried for whoever tears the node
     /// down, same contract as `OGLShaderNode.memory`.
-    public var memory:    VkDeviceMemory?
+    @ObservationIgnored public var memory:    VkDeviceMemory?
 
     /// The pass this node draws with, and its framebuffer over `image`. The
     /// pass is shared by every node of the same format; the framebuffer is
     /// this node's own.
     public let pass: ColorAttachmentPass
-    public private(set) var framebuffer: VkFramebuffer?
+    @ObservationIgnored public private(set) var framebuffer: VkFramebuffer?
 
     /// The graphics pipeline and what it binds. Installed by the builder;
     /// the node draws nothing until all three are set.
-    public var pipeline:       VkPipeline?
-    public var pipelineLayout: VkPipelineLayout?
-    public var descriptorSet:  VkDescriptorSet?
+    @ObservationIgnored public var pipeline:       VkPipeline?
+    @ObservationIgnored public var pipelineLayout: VkPipelineLayout?
+    @ObservationIgnored public var descriptorSet:  VkDescriptorSet?
 
     /// What one draw covers: `vertexCount` vertices, `instanceCount` times.
     /// Zero instances still runs the pass, which clears the image.
-    public var vertexCount:   UInt32
-    public var instanceCount: UInt32
+    @ObservationIgnored public var vertexCount:   UInt32
+    @ObservationIgnored public var instanceCount: UInt32
 
     public var dirty: Bool = true
 
@@ -61,7 +67,7 @@ public final class VertFragShaderNode<ContainerNode: RenderContainerNode>: Vulka
     public let storageCapable = false
 
     /// Where the render pass leaves the image; what the composite samples in.
-    var currentLayout: VkImageLayout = VK_IMAGE_LAYOUT_UNDEFINED
+    @ObservationIgnored var currentLayout: VkImageLayout = VK_IMAGE_LAYOUT_UNDEFINED
 
     /// `image` must carry `COLOR_ATTACHMENT | SAMPLED` usage; no initial
     /// layout transition is needed, the pass starts from UNDEFINED.
