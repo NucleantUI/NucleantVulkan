@@ -653,7 +653,10 @@ struct WebGPUStandInTests {
             }
             return readPixels(core, image.image, width: width, height: height)
         }
+        /// A mapping of its own: `createBuffer` hands the buffer over
+        /// mapped, and as a mapping that has flushed already.
         func map(_ buffer: BufferAndMemory) throws -> UnsafeMutableRawPointer {
+            vkUnmapMemory(core.device, buffer.memory)
             var mapped: UnsafeMutableRawPointer?
             #expect(vkMapMemory(core.device, buffer.memory, 0, VkDeviceSize(bitPattern: -1), 0, &mapped) == VK_SUCCESS)
             return try #require(mapped)
@@ -696,13 +699,69 @@ struct WebGPUStandInTests {
         #expect(uploaded(flushing) == all(40))
 
         // Unmapped and mapped again, it is as any mapping is before a flush.
-        vkUnmapMemory(core.device, flushing.memory)
         bytes = try map(flushing)
         bytes.initializeMemory(as: UInt8.self, repeating: 50, count: byteCount)
         #expect(uploaded(flushing) == all(50))
 
         vkUnmapMemory(core.device, flushing.memory)
         vkUnmapMemory(core.device, coherent.memory)
+    }
+
+    /// A buffer `createBuffer` made stays mapped, and `update` writes
+    /// through that mapping: what it writes reaches the GPU, all of it or
+    /// the first part of it, with nothing mapped or unmapped. One put
+    /// together by hand, with no mapping kept, is still mapped for each
+    /// write.
+    @Test func updateOfABufferThatStaysMappedReachesTheGPU() throws {
+        let core = try VulkanCore(imageCount: 1)
+        // 64 px: 256-byte rows, read from the GPU buffer (see above).
+        let width = 64, height = 4, byteCount = 64 * 4 * 4
+        let image = try TestImage(core, width: width, height: height,
+                                  usage: VK_IMAGE_USAGE_TRANSFER_DST_BIT.rawValue | VK_IMAGE_USAGE_TRANSFER_SRC_BIT.rawValue)
+        defer { image.destroy(core) }
+        func uploaded(_ buffer: BufferAndMemory) -> [UInt8] {
+            core.withOneTimeCommands { cmd in
+                var region = VkBufferImageCopy()
+                region.imageSubresource = colorLayer
+                region.imageExtent = VkExtent3D(width: UInt32(width), height: UInt32(height), depth: 1)
+                vkCmdCopyBufferToImage(cmd, buffer.buffer, image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region)
+            }
+            return readPixels(core, image.image, width: width, height: height)
+        }
+        func all(_ value: UInt8, _ count: Int = 64 * 4 * 4) -> [UInt8] { [UInt8](repeating: value, count: count) }
+        let usage = VkBufferUsageFlags(VK_BUFFER_USAGE_TRANSFER_SRC_BIT.rawValue)
+
+        let buffer = all(10).withUnsafeBytes { core.createBuffer(size: byteCount, usage: usage, seed: $0.baseAddress) }
+        defer { buffer.destroy(device: core.device) }
+        let mapped = try #require(buffer.mapped)
+        #expect(Array(UnsafeRawBufferPointer(start: mapped, count: byteCount)) == all(10))
+        #expect(uploaded(buffer) == all(10))
+
+        all(20).withUnsafeBytes { buffer.update(device: core.device, data: $0.baseAddress!, bytes: byteCount) }
+        #expect(buffer.mapped == mapped)
+        #expect(uploaded(buffer) == all(20))
+
+        // The first row and a bit: what is past it stays.
+        all(30, 300).withUnsafeBytes { buffer.update(device: core.device, data: $0.baseAddress!, bytes: 300) }
+        #expect(uploaded(buffer) == all(30, 300) + all(20, byteCount - 300))
+
+        // Made without a seed, then written.
+        let unseeded = core.createBuffer(size: byteCount, usage: usage)
+        defer { unseeded.destroy(device: core.device) }
+        #expect(unseeded.mapped != nil)
+        all(40).withUnsafeBytes { unseeded.update(device: core.device, data: $0.baseAddress!, bytes: byteCount) }
+        #expect(uploaded(unseeded) == all(40))
+
+        // By hand, with no mapping kept: mapped for the write, as before.
+        let made = core.createBuffer(size: byteCount, usage: usage)
+        vkUnmapMemory(core.device, made.memory)
+        var bare = BufferAndMemory()
+        bare.buffer = made.buffer
+        bare.memory = made.memory
+        bare.size = made.size
+        defer { bare.destroy(device: core.device) }
+        all(50).withUnsafeBytes { bare.update(device: core.device, data: $0.baseAddress!, bytes: byteCount) }
+        #expect(uploaded(bare) == all(50))
     }
 
     // MARK: Engine
@@ -1085,7 +1144,8 @@ private struct TestImage {
 }
 
 /// Copies an RGBA8 image to host memory: copy into a host-visible buffer,
-/// wait for the queue, map — the Vulkan way, nothing WebGPU-specific.
+/// wait for the queue, read its mapping — the Vulkan way, nothing
+/// WebGPU-specific.
 private func readPixels(_ core: VulkanCore, _ image: VkImage, width: Int, height: Int) -> [UInt8] {
     let byteCount = width * height * 4
     let staging = core.createBuffer(size: byteCount, usage: VkBufferUsageFlags(VK_BUFFER_USAGE_TRANSFER_DST_BIT.rawValue))
@@ -1097,12 +1157,9 @@ private func readPixels(_ core: VulkanCore, _ image: VkImage, width: Int, height
         vkCmdCopyImageToBuffer(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, staging.buffer, 1, &region)
     }
     var out = [UInt8](repeating: 0, count: byteCount)
-    var mapped: UnsafeMutableRawPointer?
-    vkMapMemory(core.device, staging.memory, 0, VkDeviceSize(byteCount), 0, &mapped)
-    if let mapped {
+    if let mapped = staging.mapped {
         out.withUnsafeMutableBytes { $0.baseAddress?.copyMemory(from: mapped, byteCount: byteCount) }
     }
-    vkUnmapMemory(core.device, staging.memory)
     return out
 }
 
