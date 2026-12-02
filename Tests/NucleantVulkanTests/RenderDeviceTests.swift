@@ -130,6 +130,59 @@ private func writtenTexture(
         for slot in slots { slot.destroyResources(device: device) }
     }
 
+    /// A render over slots none of which needs rendering records nothing,
+    /// so it submits nothing and leaves the device's frame cursor where it
+    /// was; the next one that has work submits as before.
+    @Test func renderWithNothingToRecordSubmitsNothing() throws {
+        let device = try VulkanRenderDevice<MetalTestSlot>()
+        let node = try writtenTexture(testPixels(seed: 9), on: device)
+        let slot = MetalTestSlot.new(id: 1, context: .texture(node))
+
+        device.render([slot])
+        #expect(device.readable.contains(1))
+
+        let submitted = device.submitted, frame = device.frameIndex
+        slot.needsRender = false
+        device.render([slot])
+        device.render([])
+        #expect(device.submitted == submitted)
+        #expect(device.frameIndex == frame)
+
+        slot.needsRender = true
+        device.render([slot])
+        #expect(device.submitted == submitted + 1)
+        #expect(device.frameIndex != frame)
+
+        slot.destroyResources(device: device)
+    }
+
+    /// A window's frame is two submissions when a node needs rendering —
+    /// the device's node work, then the composite — and the composite's
+    /// alone when none does: what was published is still shown.
+    @Test func frameThatOnlyCompositesSubmitsOnce() throws {
+        let device = try VulkanRenderDevice<MetalTestSlot>()
+        let engine = try VulkanRenderEngine<MetalTestSlot>(device: device, metalLayer: makeLayer(width: 64, height: 64))
+        let pixels = testPixels(seed: 11)
+        let node = try writtenTexture(pixels, on: device)
+        engine.replace(id: 1, with: .texture(node))
+        let slot = try #require(engine.node(withId: 1))
+
+        for _ in 0..<2 { engine.drawFrame(1.0 / 60.0) }
+        var submitted = device.submitted
+        engine.drawFrame(1.0 / 60.0)
+        #expect(device.submitted == submitted + 2)
+
+        slot.needsRender = false
+        submitted = device.submitted
+        engine.drawFrame(1.0 / 60.0)
+        #expect(device.submitted == submitted + 1)
+        #expect(device.readable.contains(1))
+        #expect(device.readExternalTexture(node) == pixels)
+
+        engine.remove(id: 1)
+        node.destroyResources(device)
+    }
+
     @Test func enginesShareTheDeviceTheyAreGiven() throws {
         let device = try VulkanRenderDevice<MetalTestSlot>()
         let first = try VulkanRenderEngine<MetalTestSlot>(device: device, metalLayer: makeLayer(width: 64, height: 48))

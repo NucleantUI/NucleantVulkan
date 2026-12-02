@@ -59,7 +59,7 @@ public final class VulkanRenderDevice<RenderNode: RenderContainerNode>: VulkanCo
     /// Every submission on the queue is counted — the device's renders and
     /// writes, and every window's frames — so a release can wait for all of
     /// them, whichever window or render last used what it frees.
-    private var submitted: UInt64 = 0
+    private(set) var submitted: UInt64 = 0
     /// Submissions not yet seen finished, and the fence each signals.
     private var inFlight: [(serial: UInt64, fence: VkFence)] = []
     private var pendingReleases: [(after: UInt64, release: () -> Void)] = []
@@ -233,13 +233,22 @@ public final class VulkanRenderDevice<RenderNode: RenderContainerNode>: VulkanCo
     /// Record every slot's node update into one of the device's own command
     /// buffers and submit it — a window's node work ahead of its composite,
     /// or nodes no window shows at all. Slots are updated in order, so a
-    /// node that copies out of another is listed after it.
+    /// node that copies out of another is listed after it. When no slot
+    /// needs rendering there is nothing to record, and nothing is submitted.
     ///
     /// Doesn't wait for the work: only for the render `imageCount` renders
     /// ago, whose command buffer — and staging slices, `frameIndex` — this
     /// one reuses. What a later submission reads of it, a composite or a
     /// readback, is ordered by queue order and the nodes' own barriers.
     public func render(_ slots: [RenderNode]) {
+        // Nothing to record — a frame that only moved slots, a scroll or a
+        // camera — is no submission: no fence waited, no command buffer
+        // begun. `frameIndex` stays, so the slot it names is still the one
+        // whose fence the next render waits.
+        guard slots.contains(where: { $0.needsRender }) else {
+            runFinishedReleases()
+            return
+        }
         let frame = frameIndex
         guard let cmd = renderCommandBuffers[frame], let fence = renderFences[frame] else { return }
         var fenceOpt: VkFence? = fence

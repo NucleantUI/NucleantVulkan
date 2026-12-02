@@ -625,98 +625,122 @@ public final class VulkanRenderEngine<RenderNode: RenderContainerNode>: VulkanCo
             vkCmdBeginRenderPass(cmd, &info, VK_SUBPASS_CONTENTS_INLINE)
         }
 
-        let fullViewport = VkViewport(
-            x: 0, y: 0,
-            width:  Float(extent.width),
-            height: Float(extent.height),
-            minDepth: 0, maxDepth: 1
-        )
-        let fullScissor = VkRect2D(offset: VkOffset2D(x: 0, y: 0), extent: extent)
+        // One pipeline for every node: bound once for the pass.
+        composite.bind(commandBuffer: cmd)
 
+        // Viewport and scissor are dynamic state and hold until set again,
+        // so a node landing where the one before it did sets neither.
+        var area: (viewport: VkViewport, scissor: VkRect2D)?
         for node in nodes {
-            // A slot with a composite rect draws into that sub-region of the
-            // swapchain (its widget frame); otherwise it fills the screen.
-            let viewport: VkViewport
-            var scissor: VkRect2D
-            if let r = node.compositeRect, r.z > 0, r.w > 0 {
-                viewport = VkViewport(
-                    x: Float(r.x), y: Float(r.y),
-                    width:  Float(r.z), height: Float(r.w),
-                    minDepth: 0, maxDepth: 1
-                )
-                scissor = clampedScissor(x: r.x, y: r.y, width: r.z, height: r.w)
-            } else {
-                viewport = fullViewport
-                scissor  = fullScissor
+            // A node that covers no pixel — scrolled out of its clip, moved
+            // off the window — is not looked up, bound or drawn.
+            guard let nodeArea = Self.compositeArea(
+                rect:   node.compositeRect,
+                clip:   node.compositeScissor,
+                extent: extent
+            ) else { continue }
+            // A slot only draws once an update actually published its image
+            // (the device's `readable`) — a node that never rendered has
+            // nothing safe to sample.
+            guard
+                let imageView = node.getImageView(),
+                renderDevice.readable.contains(node.id),
+                let set = descriptorSet(id: node.id, imageView: imageView)
+            else { continue }
+
+            if area.map({ !Self.sameArea($0, nodeArea) }) ?? true {
+                composite.setArea(commandBuffer: cmd, viewport: nodeArea.viewport, scissor: nodeArea.scissor)
+                area = nodeArea
             }
-            // A slot inside a clipping container narrows the scissor only, so
-            // its image stays mapped to the full viewport and is simply cut
-            // off rather than squeezed.
-            if let clip = node.compositeScissor {
-                scissor = clampedScissor(x: clip.x, y: clip.y, width: clip.z, height: clip.w)
-            }
-            recordComposite(of: node, cmd: cmd, viewport: viewport, scissor: scissor)
+            composite.draw(commandBuffer: cmd, descriptorSet: set)
         }
 
         vkCmdEndRenderPass(cmd)
     }
 
+    /// Where a node composites, or nil when it covers no pixel there.
+    ///
+    /// A slot with a composite rect draws into that sub-region of the
+    /// swapchain (its widget frame); otherwise it fills the window. A slot
+    /// inside a clipping container narrows the scissor only, so its image
+    /// stays mapped to the full viewport and is simply cut off rather than
+    /// squeezed.
+    ///
+    /// The image is drawn over the viewport and kept inside the scissor, so
+    /// what reaches the window is where the two overlap. Nothing does when
+    /// the scissor is empty, or when the viewport lies wholly outside it: a
+    /// row scrolled out of its scroll view, a view moved off the window.
+    static func compositeArea(
+        rect:   SIMD4<Double>?,
+        clip:   SIMD4<Double>?,
+        extent: VkExtent2D
+    ) -> (viewport: VkViewport, scissor: VkRect2D)? {
+        let viewport: VkViewport
+        var scissor: VkRect2D
+        if let r = rect, r.z > 0, r.w > 0 {
+            viewport = VkViewport(
+                x: Float(r.x), y: Float(r.y),
+                width:  Float(r.z), height: Float(r.w),
+                minDepth: 0, maxDepth: 1
+            )
+            scissor = clampedScissor(x: r.x, y: r.y, width: r.z, height: r.w, extent: extent)
+        } else {
+            viewport = VkViewport(
+                x: 0, y: 0,
+                width:  Float(extent.width),
+                height: Float(extent.height),
+                minDepth: 0, maxDepth: 1
+            )
+            scissor = VkRect2D(offset: VkOffset2D(x: 0, y: 0), extent: extent)
+        }
+        if let clip {
+            scissor = clampedScissor(x: clip.x, y: clip.y, width: clip.z, height: clip.w, extent: extent)
+        }
+        guard scissor.extent.width > 0, scissor.extent.height > 0 else { return nil }
+        // A pixel is drawn when its centre is inside the viewport, so a
+        // viewport ending at or before the scissor's first pixel, or
+        // starting at or past its last, reaches none of them.
+        let minX = Float(scissor.offset.x), maxX = minX + Float(scissor.extent.width)
+        let minY = Float(scissor.offset.y), maxY = minY + Float(scissor.extent.height)
+        guard viewport.x < maxX, viewport.x + viewport.width > minX,
+              viewport.y < maxY, viewport.y + viewport.height > minY
+        else { return nil }
+        return (viewport, scissor)
+    }
+
+    /// Whether two areas set the same viewport and scissor.
+    private static func sameArea(
+        _ a: (viewport: VkViewport, scissor: VkRect2D),
+        _ b: (viewport: VkViewport, scissor: VkRect2D)
+    ) -> Bool {
+        a.viewport.x == b.viewport.x && a.viewport.y == b.viewport.y
+            && a.viewport.width == b.viewport.width && a.viewport.height == b.viewport.height
+            && a.scissor.offset.x == b.scissor.offset.x && a.scissor.offset.y == b.scissor.offset.y
+            && a.scissor.extent.width == b.scissor.extent.width
+            && a.scissor.extent.height == b.scissor.extent.height
+    }
+
     /// A `VkRect2D` clipped to the swapchain. Vulkan rejects a negative
     /// scissor offset and one running past the framebuffer, both of which a
     /// scrolled-off view produces naturally; an empty intersection comes back
-    /// as a zero-extent rect, which draws nothing.
-    private func clampedScissor(x: Double, y: Double, width: Double, height: Double) -> VkRect2D {
+    /// as a zero-extent rect, which `compositeArea` reads as nothing to draw.
+    private static func clampedScissor(
+        x: Double, y: Double, width: Double, height: Double,
+        extent: VkExtent2D
+    ) -> VkRect2D {
         let minX = Swift.max(0.0, x)
         let minY = Swift.max(0.0, y)
         let maxX = Swift.min(Double(extent.width), x + width)
         let maxY = Swift.min(Double(extent.height), y + height)
+        // The extent first: with nothing left, the offset is the origin —
+        // a rect far off the window has no offset an `Int32` need hold.
+        let clampedWidth = Swift.max(0, maxX - minX), clampedHeight = Swift.max(0, maxY - minY)
+        guard clampedWidth > 0, clampedHeight > 0 else {
+            return VkRect2D(offset: VkOffset2D(x: 0, y: 0), extent: VkExtent2D(width: 0, height: 0))
+        }
         return VkRect2D(
             offset: VkOffset2D(x: Int32(minX), y: Int32(minY)),
-            extent: VkExtent2D(
-                width:  UInt32(Swift.max(0, maxX - minX)),
-                height: UInt32(Swift.max(0, maxY - minY))
-            )
-        )
-    }
-
-    /// Composite one slot, recursing into groups. A slot only draws once an
-    /// update actually published its image (the device's `readable`) — a
-    /// node that never rendered has nothing safe to sample.
-    private func recordComposite(
-        of node:  RenderNode,
-        cmd:      VkCommandBuffer,
-        viewport: VkViewport,
-        scissor:  VkRect2D
-    ) {
-        // let imageView: VkImageView
-        // switch node.context {
-        // case .thor(let thorShaderNode):
-        //     imageView = thorShaderNode.imageView
-        // case .skia(let skiaShaderNode):
-        //     imageView = skiaShaderNode.imageView
-        // case .shader(let oGLShaderNode):
-        //     imageView = oGLShaderNode.imageView
-        // case .pixel_buffer(let pixelBufferShaderNode):
-        //     imageView = pixelBufferShaderNode.imageView
-        // case .group(let groupNode):
-        //     for child in groupNode.nodes {
-        //         recordComposite(of: child, cmd: cmd, viewport: viewport, scissor: scissor)
-        //     }
-        //     return
-        // case .texture_group:
-        //     return
-        // }
-        guard
-            let imageView = node.getImageView(),
-            renderDevice.readable.contains(node.id),
-            let set = descriptorSet(id: node.id, imageView: imageView)
-        else { return }
-        
-        composite.record(
-            commandBuffer: cmd,
-            descriptorSet: set,
-            viewport:      viewport,
-            scissor:       scissor
+            extent: VkExtent2D(width: UInt32(clampedWidth), height: UInt32(clampedHeight))
         )
     }
 

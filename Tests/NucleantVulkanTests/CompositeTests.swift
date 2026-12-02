@@ -101,7 +101,12 @@ private struct Target {
     /// Translucent blue at half alpha over opaque grey (200): premultiplied,
     /// the blue image holds (0, 0, 128, 128). Applied once, its alpha gives
     /// (100, 100, 228), opaque. Applied twice, the blue would be 164.
-    @Test func translucentImageGoesOverOnce() throws {
+    ///
+    /// Both ways of recording it: `record` for each image, and the pipeline
+    /// bound and the area set once with a `draw` for each, as a window's
+    /// composite pass does.
+    @Test(arguments: [false, true])
+    func translucentImageGoesOverOnce(boundOnce: Bool) throws {
         let device = try VulkanRenderDevice<MetalTestSlot>()
         let grey = try filledTexture([200, 200, 200, 255], on: device)
         let blue = try filledTexture([128, 0, 0, 128], on: device)
@@ -130,8 +135,15 @@ private struct Target {
         let scissor = VkRect2D(offset: VkOffset2D(x: 0, y: 0), extent: VkExtent2D(width: 4, height: 4))
         device.oneTimeSubmit { cmd in
             pass.begin(cmd, framebuffer: framebuffer, width: 4, height: 4)
-            composite.record(commandBuffer: cmd, descriptorSet: greySet.set, viewport: viewport, scissor: scissor)
-            composite.record(commandBuffer: cmd, descriptorSet: blueSet.set, viewport: viewport, scissor: scissor)
+            if boundOnce {
+                composite.bind(commandBuffer: cmd)
+                composite.setArea(commandBuffer: cmd, viewport: viewport, scissor: scissor)
+                composite.draw(commandBuffer: cmd, descriptorSet: greySet.set)
+                composite.draw(commandBuffer: cmd, descriptorSet: blueSet.set)
+            } else {
+                composite.record(commandBuffer: cmd, descriptorSet: greySet.set, viewport: viewport, scissor: scissor)
+                composite.record(commandBuffer: cmd, descriptorSet: blueSet.set, viewport: viewport, scissor: scissor)
+            }
             vkCmdEndRenderPass(cmd)
         }
 
@@ -150,6 +162,60 @@ private struct Target {
         target.destroy(on: device)
         grey.destroyResources(device)
         blue.destroyResources(device)
+    }
+}
+
+/// Where a window's composite draws a node, and the nodes it leaves out
+/// because they cover no pixel there.
+@Suite struct CompositeAreaTests {
+    private typealias Engine = VulkanRenderEngine<MetalTestSlot>
+    private let window = VkExtent2D(width: 100, height: 80)
+
+    @Test func nodeWithoutARectFillsTheWindow() throws {
+        let area = try #require(Engine.compositeArea(rect: nil, clip: nil, extent: window))
+        #expect(area.viewport.x == 0 && area.viewport.y == 0)
+        #expect(area.viewport.width == 100 && area.viewport.height == 80)
+        #expect(area.scissor.offset.x == 0 && area.scissor.offset.y == 0)
+        #expect(area.scissor.extent.width == 100 && area.scissor.extent.height == 80)
+    }
+
+    /// Half off the left edge: the viewport keeps the node's whole rect, so
+    /// its image isn't squeezed, and the scissor is the part in sight.
+    @Test func nodeHalfInSightIsCutNotSqueezed() throws {
+        let area = try #require(Engine.compositeArea(rect: SIMD4(-20, 10, 40, 30), clip: nil, extent: window))
+        #expect(area.viewport.x == -20 && area.viewport.width == 40)
+        #expect(area.viewport.y == 10 && area.viewport.height == 30)
+        #expect(area.scissor.offset.x == 0 && area.scissor.extent.width == 20)
+        #expect(area.scissor.offset.y == 10 && area.scissor.extent.height == 30)
+    }
+
+    @Test func nodeOffTheWindowIsLeftOut() {
+        #expect(Engine.compositeArea(rect: SIMD4(100, 0, 40, 30), clip: nil, extent: window) == nil)
+        #expect(Engine.compositeArea(rect: SIMD4(-40, 0, 40, 30), clip: nil, extent: window) == nil)
+        #expect(Engine.compositeArea(rect: SIMD4(0, 80, 40, 30), clip: nil, extent: window) == nil)
+        #expect(Engine.compositeArea(rect: SIMD4(5_000_000_000, 0, 40, 30), clip: nil, extent: window) == nil)
+    }
+
+    @Test func nodeWithAnEmptyClipIsLeftOut() {
+        #expect(Engine.compositeArea(rect: SIMD4(10, 10, 40, 30), clip: SIMD4(10, 10, 0, 30), extent: window) == nil)
+        #expect(Engine.compositeArea(rect: nil, clip: SIMD4(200, 0, 40, 30), extent: window) == nil)
+    }
+
+    /// A row scrolled out of its scroll view: the clip is in sight and not
+    /// empty, the row's own rect lies outside it.
+    @Test func nodeOutsideItsClipIsLeftOut() {
+        let clip = SIMD4<Double>(0, 20, 100, 40)
+        #expect(Engine.compositeArea(rect: SIMD4(0, 60, 100, 20), clip: clip, extent: window) == nil)
+        #expect(Engine.compositeArea(rect: SIMD4(0, 0, 100, 20), clip: clip, extent: window) == nil)
+    }
+
+    /// A row partly under its scroll view's edge: drawn, with the clip as
+    /// the scissor.
+    @Test func nodePartlyInsideItsClipKeepsTheClip() throws {
+        let clip = SIMD4<Double>(0, 20, 100, 40)
+        let area = try #require(Engine.compositeArea(rect: SIMD4(0, 50, 100, 20), clip: clip, extent: window))
+        #expect(area.viewport.y == 50 && area.viewport.height == 20)
+        #expect(area.scissor.offset.y == 20 && area.scissor.extent.height == 40)
     }
 }
 #endif
