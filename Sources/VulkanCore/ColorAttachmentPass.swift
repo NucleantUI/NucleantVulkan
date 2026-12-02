@@ -151,13 +151,15 @@ public enum InstancedQuadPipeline {
     ///   - vertex / fragment: SPIR-V words and the entry point name for each
     ///     stage — the same words twice, with different names, when both
     ///     stages live in one module.
+    ///   - pipelineCache: the device's pipeline cache, or none.
     public static func create(
         device: VkDevice,
         renderPass: VkRenderPass,
         layout: VkPipelineLayout,
         vertex: (spirv: [UInt32], entryPoint: String),
         fragment: (spirv: [UInt32], entryPoint: String),
-        blend: Blend = .alpha
+        blend: Blend = .alpha,
+        pipelineCache: VkPipelineCache? = nil
     ) throws -> VkPipeline {
         let vertModule = try ShaderModuleLoader.load(device: device, spirv: vertex.spirv)
         defer { vkDestroyShaderModule(device, vertModule, nil) }
@@ -267,7 +269,7 @@ public enum InstancedQuadPipeline {
                         info.renderPass          = renderPass
                         info.subpass             = 0
                         info.basePipelineIndex   = -1
-                        guard vkCreateGraphicsPipelines(device, nil, 1, &info, nil, &pipeline) == VK_SUCCESS else {
+                        guard vkCreateGraphicsPipelines(device, pipelineCache, 1, &info, nil, &pipeline) == VK_SUCCESS else {
                             throw VulkanCoreError.pipeline
                         }
                     }}}}}}}}

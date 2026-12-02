@@ -140,6 +140,44 @@ struct WebGPUStandInTests {
         }
     }
 
+    /// Three pipelines, two of them from the same fragment words: the
+    /// second is given what the first's translation left, the third its
+    /// own, and each strip shows its own shader.
+    @Test func pipelinesFromTheSameWordsAndFromOthersEachDrawTheirOwn() throws {
+        let core = try VulkanCore(imageCount: 1)
+        let target = try ColorTarget(core, width: 24, height: 8)
+        defer { target.destroy(core) }
+        func solid(_ color: String) throws -> [UInt32] {
+            try compile("""
+            #version 450
+            layout(location = 0) out vec4 fragColor;
+            void main() { fragColor = vec4(\(color), 1.0); }
+            """, .fragment)
+        }
+        let red = try solid("1.0, 0.0, 0.0"), blue = try solid("0.0, 0.0, 1.0")
+        let draws = [
+            try QuadDraw(core, pass: target.pass, fragment: red, pushConstantBytes: 0),
+            try QuadDraw(core, pass: target.pass, fragment: red, pushConstantBytes: 0),
+            try QuadDraw(core, pass: target.pass, fragment: blue, pushConstantBytes: 0),
+        ]
+        defer { draws.forEach { $0.destroy(core) } }
+
+        core.withOneTimeCommands { cmd in
+            target.begin(cmd)
+            for (strip, draw) in draws.enumerated() {
+                var scissor = VkRect2D(offset: VkOffset2D(x: Int32(strip * 8), y: 0), extent: VkExtent2D(width: 8, height: 8))
+                vkCmdSetScissor(cmd, 0, 1, &scissor)
+                draw.record(cmd)
+            }
+            vkCmdEndRenderPass(cmd)
+        }
+        let pixels = target.read(core)
+
+        #expect(rgba(pixels, 24, 4, 4) == [255, 0, 0, 255])
+        #expect(rgba(pixels, 24, 12, 4) == [255, 0, 0, 255])
+        #expect(rgba(pixels, 24, 20, 4) == [0, 0, 255, 255])
+    }
+
     @Test func pushConstantsReachEveryDraw() throws {
         let core = try VulkanCore(imageCount: 1)
         let target = try ColorTarget(core, width: 32, height: 16)

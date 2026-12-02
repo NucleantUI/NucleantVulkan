@@ -127,6 +127,15 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32> 
   return textureSampleLevel(source, sourceSampler, in.uv, 0.0);
 }`;
 
+/** Whether two byte arrays hold the same bytes. */
+function sameBytes(a, b) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 function alignUp(value, alignment) {
   return Math.ceil(value / alignment) * alignment;
 }
@@ -194,6 +203,7 @@ class Bridge {
     this.bindGroups = new Map();      // `${layoutKey}|${setId}` -> { version, group }
     this.setKeys = new Map();         // setId -> Set of keys above
     this.layoutCache = new Map();     // layout key -> GPUBindGroupLayout
+    this.translations = new Map();    // stage, entry point, SPIR-V hash -> [{ spirv, result }]
     this.emptyGroups = new Map();     // GPUBindGroupLayout -> GPUBindGroup
     this.clearPipelines = new Map();  // pass attachments + what is cleared -> GPURenderPipeline
     this.blitPipelines = new Map();
@@ -471,13 +481,43 @@ class Bridge {
 
   // MARK: - Pipelines
 
-  /** SPIR-V -> WGSL plus reflection, through naga_webgpu.wasm. */
+  /**
+   * SPIR-V -> WGSL plus reflection, through naga_webgpu.wasm.
+   *
+   * Kept by the words translated: a host that makes a pipeline for each of
+   * many views running one shader translates it, and makes its
+   * GPUShaderModule, once. What comes back is shared between those
+   * pipelines and only read. Kept for the page's life, as the bind group
+   * layouts are: an app's distinct shaders are few.
+   */
   translate(stagePtr, stage, drawGroup) {
     const v = this.view();
     const code = v.getUint32(stagePtr, true);
     const wordCount = v.getUint32(stagePtr + 4, true);
     const entry = v.getUint32(stagePtr + 8, true);
     const entryLength = v.getUint32(stagePtr + 12, true);
+    const spirvBytes = wordCount * 4;
+    const words = new Uint8Array(this.memory.buffer, code, spirvBytes);
+    let hash = 0x811c9dc5;  // FNV-1a
+    for (let i = 0; i < spirvBytes; i++) hash = Math.imul(hash ^ words[i], 0x01000193);
+    const key = `${stage}|${drawGroup}|${this.string(entry, entryLength)}|${spirvBytes}|${hash >>> 0}`;
+    let kept = this.translations.get(key);
+    if (kept) {
+      // The hash only finds candidates; the words decide.
+      for (const candidate of kept) {
+        if (sameBytes(candidate.spirv, words)) return candidate.result;
+      }
+    } else {
+      kept = [];
+      this.translations.set(key, kept);
+    }
+    const result = this.translateWords(code, wordCount, entry, entryLength, stage, drawGroup);
+    // A copy: the caller's words are the app's memory, free to change.
+    if (result) kept.push({ spirv: words.slice(), result });
+    return result;
+  }
+
+  translateWords(code, wordCount, entry, entryLength, stage, drawGroup) {
     const n = this.naga;
     const spirvBytes = wordCount * 4;
     const spirv = n.nv_alloc(spirvBytes);

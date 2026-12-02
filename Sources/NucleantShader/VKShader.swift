@@ -38,7 +38,13 @@ public final class VKShader {
         self.fragmentSPIRV = VKShaderCompiler.shared.tryCompileFragment(fragmentSource)
     }
     
-    public func createPipeline(device: VkDevice, renderPass: VkRenderPass, extent: VkExtent2D) throws {
+    /// `pipelineCache` is the device's pipeline cache, or none.
+    public func createPipeline(
+        device: VkDevice,
+        renderPass: VkRenderPass,
+        extent: VkExtent2D,
+        pipelineCache: VkPipelineCache? = nil
+    ) throws {
         guard let vertSPIRV = vertexSPIRV, let fragSPIRV = fragmentSPIRV else {
             throw VKShaderError.failed("Missing SPIR-V bytecode")
         }
@@ -186,7 +192,7 @@ public final class VKShader {
                                                     dynamicState.pDynamicStates = dsPtr.baseAddress
                                                     return withUnsafePointer(to: &dynamicState) { dynPtr in
                                                         pipelineInfo.pDynamicState = dynPtr
-                                                        return vkCreateGraphicsPipelines(device, nil, 1, &pipelineInfo, nil, &createdPipeline)
+                                                        return vkCreateGraphicsPipelines(device, pipelineCache, 1, &pipelineInfo, nil, &createdPipeline)
                                                     }
                                                 }
                                             }

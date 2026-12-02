@@ -867,7 +867,8 @@ public final class VulkanRenderEngine<RenderNode: RenderContainerNode>: VulkanCo
             slotCount:  1,
             renderPass: renderPass,
             vertSPIRV:  vertSPIRV,
-            fragSPIRV:  fragSPIRV
+            fragSPIRV:  fragSPIRV,
+            pipelineCache: renderDevice.pipelineCache
         )
     }
 

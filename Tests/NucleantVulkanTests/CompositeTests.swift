@@ -163,6 +163,101 @@ private struct Target {
         grey.destroyResources(device)
         blue.destroyResources(device)
     }
+
+    /// Each way this package makes a pipeline, handed the device's pipeline
+    /// cache, leaves what the driver built for it in that cache: the cache
+    /// grows with every pipeline made from a shader it hadn't seen.
+    @Test func pipelinesMadeWithTheDevicesCacheAreKeptInIt() throws {
+        let device = try VulkanRenderDevice<MetalTestSlot>()
+        let cache = try #require(device.pipelineCache)
+        func cached() -> Int {
+            var size = 0
+            #expect(vkGetPipelineCacheData(device.device, cache, &size, nil) == VK_SUCCESS)
+            return size
+        }
+        let pass = try ColorAttachmentPass(device: device.device, format: VK_FORMAT_B8G8R8A8_UNORM)
+        let renderPass = try #require(pass.renderPass)
+        let compiler = VKShaderCompiler.shared
+        let vertex = try #require(compiler.getDefaultVertexSPIRV())
+        func fragment(_ body: String, _ name: String) throws -> [UInt32] {
+            try #require(compiler.compile(
+                source: """
+                #version 450
+                layout(location = 0) in vec2 vTexCoord;
+                layout(location = 0) out vec4 fragColor;
+                void main() { \(body) }
+                """,
+                stage: .fragment,
+                filename: name
+            ))
+        }
+        var size = cached()
+
+        // The window's composite.
+        let composite = try CompositePipeline(
+            context: device, slotCount: 1, renderPass: renderPass,
+            vertSPIRV: vertex,
+            fragSPIRV: try #require(compiler.compile(
+                source: VulkanRenderEngine<MetalTestSlot>.compositeFragmentSource,
+                stage: .fragment,
+                filename: "composite_cache_test.frag"
+            )),
+            pipelineCache: cache
+        )
+        #expect(cached() > size, "CompositePipeline")
+        size = cached()
+
+        // A vertex + fragment node's pipeline.
+        var layoutInfo = VkPipelineLayoutCreateInfo()
+        layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO
+        var layout: VkPipelineLayout?
+        #expect(vkCreatePipelineLayout(device.device, &layoutInfo, nil, &layout) == VK_SUCCESS)
+        let quad = try InstancedQuadPipeline.create(
+            device: device.device, renderPass: renderPass, layout: try #require(layout),
+            vertex: (vertex, "main"),
+            fragment: (try fragment("fragColor = vec4(vTexCoord, 0.25, 1.0);", "quad_cache_test.frag"), "main"),
+            pipelineCache: cache
+        )
+        #expect(cached() > size, "InstancedQuadPipeline")
+        size = cached()
+
+        // A compute pipeline.
+        let compute = try TexGenComputePipeline(
+            context: device,
+            computeSPIRV: try #require(compiler.tryCompileCompute("""
+            #version 450
+            layout(local_size_x = 16, local_size_y = 16) in;
+            layout(binding = 0, rgba8) uniform writeonly image2D outImage;
+            layout(binding = 1) uniform Params { float blue; } params;
+            void main() {
+                imageStore(outImage, ivec2(gl_GlobalInvocationID.xy), vec4(0.0, 0.0, params.blue, 1.0));
+            }
+            """)),
+            pipelineCache: cache
+        )
+        #expect(cached() > size, "TexGenComputePipeline")
+        size = cached()
+
+        // A fragment shader's own pipeline.
+        let shader = VKShader(fragmentSource: """
+        #version 450
+        layout(location = 0) in vec2 vTexCoord;
+        layout(location = 0) out vec4 fragColor;
+        void main() { fragColor = vec4(vTexCoord, 0.75, 1.0); }
+        """)
+        try shader.createPipeline(
+            device: device.device, renderPass: renderPass,
+            extent: VkExtent2D(width: 4, height: 4),
+            pipelineCache: cache
+        )
+        #expect(cached() > size, "VKShader")
+
+        shader.cleanup(device: device.device)
+        _ = compute
+        vkDestroyPipeline(device.device, quad, nil)
+        vkDestroyPipelineLayout(device.device, layout, nil)
+        _ = composite
+    }
 }
 
 /// Where a window's composite draws a node, and the nodes it leaves out

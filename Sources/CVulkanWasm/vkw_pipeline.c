@@ -246,6 +246,31 @@ static VkResult create_graphics_pipeline(const VkGraphicsPipelineCreateInfo *inf
     return VK_SUCCESS;
 }
 
+// MARK: - Pipeline cache
+
+// A handle and nothing behind it: what a pipeline costs to make here is the
+// translation of its shaders, and the bridge keeps those by their words for
+// every pipeline, with a cache or without (`translate` in
+// nucleant-webgpu.js).
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreatePipelineCache(
+    VkDevice device, const VkPipelineCacheCreateInfo *pCreateInfo, const VkAllocationCallbacks *pAllocator,
+    VkPipelineCache *pPipelineCache) {
+    (void)device;
+    (void)pCreateInfo;
+    (void)pAllocator;
+    VkPipelineCache cache = calloc(1, sizeof *cache);
+    if (!cache) return VK_ERROR_OUT_OF_HOST_MEMORY;
+    *pPipelineCache = cache;
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR void VKAPI_CALL vkDestroyPipelineCache(VkDevice device, VkPipelineCache pipelineCache, const VkAllocationCallbacks *pAllocator) {
+    (void)device;
+    (void)pAllocator;
+    free(pipelineCache);
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateGraphicsPipelines(
     VkDevice device, VkPipelineCache pipelineCache, uint32_t createInfoCount,
     const VkGraphicsPipelineCreateInfo *pCreateInfos, const VkAllocationCallbacks *pAllocator, VkPipeline *pPipelines) {

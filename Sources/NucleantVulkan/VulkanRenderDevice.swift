@@ -25,6 +25,13 @@ public final class VulkanRenderDevice<RenderNode: RenderContainerNode>: VulkanCo
     public let graphicsQueue:    VkQueue
     public let commandPool:      VkCommandPool
     public let descriptorPool:   VkDescriptorPool
+    /// What the driver keeps of the pipelines made with it — on MoltenVK the
+    /// shaders as converted for Metal — so a second pipeline from a shader
+    /// already seen doesn't pay for the conversion again. Hand it to every
+    /// `vkCreateGraphicsPipelines` / `vkCreateComputePipelines` on this
+    /// device. `nil` when the driver wouldn't make one, which those calls
+    /// take as "no cache".
+    public let pipelineCache:    VkPipelineCache?
 
     /// Frames in flight for the device's own renders — per-frame resources
     /// allocated against it (a staging slice) are indexed by `frameIndex`.
@@ -188,6 +195,15 @@ public final class VulkanRenderDevice<RenderNode: RenderContainerNode>: VulkanCo
         // --- Descriptor pool ------------------------------------------------------
         self.descriptorPool = try makeDeviceDescriptorPool(device: device, maxSets: 256)
 
+        // --- Pipeline cache -------------------------------------------------------
+        var cacheInfo = VkPipelineCacheCreateInfo()
+        cacheInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO
+        var createdCache: VkPipelineCache?
+        if vkCreatePipelineCache(device, &cacheInfo, nil, &createdCache) != VK_SUCCESS {
+            createdCache = nil
+        }
+        self.pipelineCache = createdCache
+
         // --- The device's own frames in flight ---------------------------------------
         try createRenderRing()
     }
@@ -199,6 +215,7 @@ public final class VulkanRenderDevice<RenderNode: RenderContainerNode>: VulkanCo
         for pending in pendingReleases { pending.release() }
         pendingReleases.removeAll()
         for fence in renderFences where fence != nil { vkDestroyFence(device, fence, nil) }
+        if let pipelineCache { vkDestroyPipelineCache(device, pipelineCache, nil) }
         vkDestroyDescriptorPool(device, descriptorPool, nil)
         vkDestroyCommandPool(device, commandPool, nil)
         vkDestroyDevice(device, nil)

@@ -411,6 +411,10 @@ struct VkSemaphore_T {
     int unused;
 };
 
+struct VkPipelineCache_T {
+    int unused;
+};
+
 struct VkSurfaceKHR_T {
     uint32_t id;
 };
