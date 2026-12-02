@@ -97,6 +97,10 @@ typedef struct {
     // mask, reference. WebGPU has one of each for both faces.
     uint32_t      stencil[2][3];
     float         blendConstants[4];
+    // The arena slot last given to each bind point's draws, to give again
+    // while what it holds is still what the next draw needs.
+    uint32_t      drawDataSlot[2];
+    int           hasDrawDataSlot[2];
 } cb_state_t;
 
 typedef struct {
@@ -210,15 +214,29 @@ static int flush_scissor(stream_t *s, cb_state_t *st) {
 
 static void flush_draw_data(stream_t *s, cb_state_t *st, uint32_t bindPoint) {
     if (!st->drawDataDirty[bindPoint]) return;
-    uint32_t slot = arena_alloc(s, NWG_DRAW_DATA_SLOT);
-    if (s->failed) return;
     float remap[4] = { 1, 1, 0, 0 };
     if (bindPoint == NWG_BIND_GRAPHICS && !st->viewportEmpty) memcpy(remap, st->remap, sizeof remap);
+    // "Dirty" says the viewport or the push constants were set again, not
+    // that they came out different: a viewport inside the target remaps by
+    // the identity wherever it is. A draw whose slot would hold what the
+    // last one's does keeps that slot — the bridge then has nothing to bind.
+    if (st->hasDrawDataSlot[bindPoint]) {
+        const uint8_t *last = s->arena + st->drawDataSlot[bindPoint];
+        if (memcmp(last, remap, sizeof remap) == 0 &&
+            memcmp(last + NWG_PUSH_CONSTANT_OFFSET, st->push, NWG_MAX_PUSH_CONSTANTS) == 0) {
+            st->drawDataDirty[bindPoint] = 0;
+            return;
+        }
+    }
+    uint32_t slot = arena_alloc(s, NWG_DRAW_DATA_SLOT);
+    if (s->failed) return;
     memcpy(s->arena + slot, remap, sizeof remap);
     memcpy(s->arena + slot + NWG_PUSH_CONSTANT_OFFSET, st->push, NWG_MAX_PUSH_CONSTANTS);
     emit(s, NWG_OP_DRAW_DATA);
     emit(s, bindPoint);
     emit(s, slot);
+    st->drawDataSlot[bindPoint] = slot;
+    st->hasDrawDataSlot[bindPoint] = 1;
     st->drawDataDirty[bindPoint] = 0;
 }
 
@@ -575,6 +593,10 @@ static void encode_command_buffer(stream_t *s, VkCommandBuffer cb, readbacks_t *
         case VKW_CMD_BIND_PIPELINE: {
             uint32_t point = cmd->bindPipeline.bindPoint;
             VkPipeline pipeline = cmd->bindPipeline.pipeline;
+            // The pipeline already bound: nothing changes, and its baked-in
+            // state is not given again — what a draw has set dynamically
+            // since stays, as on Vulkan.
+            if (pipeline && st.pipeline[point] == pipeline) break;
             st.pipeline[point] = pipeline;
             emit(s, NWG_OP_SET_PIPELINE);
             emit(s, point);
