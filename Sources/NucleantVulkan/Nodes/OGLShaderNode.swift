@@ -6,6 +6,10 @@ import Observation
 @preconcurrency import CVulkan
 
 
+/// What the container observes (`dirty`, the compute trio) is tracked,
+/// and what this node's own input tracking and its pipeline's builder read
+/// (`descriptorsNeedRebind`, `textureInputs`). The rest is read on every
+/// frame — the same split as `ImageNode`, for the same reason.
 @Observable
 public final class OGLShaderNode<ContainerNode: RenderContainerNode>: VulkanRenderNode, @unchecked Sendable {
 
@@ -33,14 +37,14 @@ public final class OGLShaderNode<ContainerNode: RenderContainerNode>: VulkanRend
         }
     }
 
-    public var width:  UInt32
-    public var height: UInt32
+    @ObservationIgnored public var width:  UInt32
+    @ObservationIgnored public var height: UInt32
 
-    public var image:     VkImage
-    public var imageView: VkImageView
+    @ObservationIgnored public var image:     VkImage
+    @ObservationIgnored public var imageView: VkImageView
     /// The allocation backing `image` — carried for whoever tears the
     /// node down, same contract as `ThorShaderNode.memory`.
-    public var memory:    VkDeviceMemory?
+    @ObservationIgnored public var memory:    VkDeviceMemory?
 
     public var computePipeline:      VkPipeline?
     public var computeLayout:        VkPipelineLayout?
@@ -60,7 +64,7 @@ public final class OGLShaderNode<ContainerNode: RenderContainerNode>: VulkanRend
 
     /// The image's actual current Vulkan-tracked layout — same
     /// stale-oldLayout contract as `ThorShaderNode.currentLayout`.
-    var currentLayout: VkImageLayout
+    @ObservationIgnored var currentLayout: VkImageLayout
 
     /// Sampled inputs for the compute pass, in binding order. Whoever
     /// builds the node's pipeline/descriptor set consumes these.
