@@ -253,11 +253,29 @@ public final class VulkanRenderDevice<RenderNode: RenderContainerNode>: VulkanCo
 
     // MARK: - Render
 
+    /// Run by every render that has work, once, after every slot's update
+    /// and before the device's own submission — in the order they were
+    /// added.
+    ///
+    /// For a backend that can't record into the command buffer its nodes'
+    /// `update` is handed, and submits on the queue itself: its nodes
+    /// gather their work in `update`, and what it adds here submits all of
+    /// it at once, where each node would otherwise submit by itself. The
+    /// order on the queue is as it was: the backend's submission ahead of
+    /// the device's, which holds the barriers that hand its nodes' images
+    /// to the composite.
+    ///
+    /// Not run for a render in which no slot needs rendering: no `update`
+    /// gathered anything. A closure here is kept for the device's life, so
+    /// one that speaks for an object holds it weakly.
+    public var beforeSubmit: [() -> Void] = []
+
     /// Record every slot's node update into one of the device's own command
     /// buffers and submit it — a window's node work ahead of its composite,
     /// or nodes no window shows at all. Slots are updated in order, so a
     /// node that copies out of another is listed after it. When no slot
     /// needs rendering there is nothing to record, and nothing is submitted.
+    /// Between the updates and the submission, `beforeSubmit` runs.
     ///
     /// Doesn't wait for the work: only for the render `imageCount` renders
     /// ago, whose command buffer — and staging slices, `frameIndex` — this
@@ -287,6 +305,10 @@ public final class VulkanRenderDevice<RenderNode: RenderContainerNode>: VulkanCo
             slot.update(device: self, cmd: cmd)
         }
         vkEndCommandBuffer(cmd)
+
+        // Every update has recorded: what a backend gathered from its nodes
+        // goes to the queue now, ahead of the device's own work.
+        for body in beforeSubmit { body() }
 
         vkResetFences(device, 1, &fenceOpt)
         let result = submit(cmd, fence: fence)
