@@ -9,6 +9,8 @@ public final class CompositePipeline {
 
     private let device:         VkDevice
     private let slotCount:      Int
+    /// The binding slot 0's image is sampled at; slot i's is `firstBinding + i`.
+    private let firstBinding:   Int
     private let pipelineCache:  VkPipelineCache?
 
     private var setLayout:      VkDescriptorSetLayout?
@@ -20,6 +22,11 @@ public final class CompositePipeline {
     ///   - renderPass: the VkRenderPass this pipeline draws into (swapchain subpass)
     ///   - vertSPIRV:  full-screen-quad vertex shader — positions from gl_VertexIndex, no VBO
     ///   - fragSPIRV:  composite fragment shader — samples all N slot images and blends them
+    ///   - vertexEntryPoint / fragmentEntryPoint: each stage's entry point in
+    ///     its words — the same words twice, with different names, when both
+    ///     stages live in one module (`nodeImageShader`)
+    ///   - firstBinding: where the fragment shader samples slot 0's image;
+    ///     slot i's is at `firstBinding + i`
     ///   - pipelineCache: the device's (`VulkanRenderDevice.pipelineCache`), or none
     public init(
         context:    VulkanContext,
@@ -27,15 +34,23 @@ public final class CompositePipeline {
         renderPass: VkRenderPass,
         vertSPIRV:  [UInt32],
         fragSPIRV:  [UInt32],
+        vertexEntryPoint:   String = "main",
+        fragmentEntryPoint: String = "main",
+        firstBinding:  Int = 0,
         pipelineCache: VkPipelineCache? = nil
     ) throws {
         self.device         = context.device
         self.slotCount      = slotCount
+        self.firstBinding   = firstBinding
         self.pipelineCache  = pipelineCache
         try createSampler()
         try createDescriptorSetLayout()
         try createPipelineLayout()
-        try createPipeline(renderPass: renderPass, vertSPIRV: vertSPIRV, fragSPIRV: fragSPIRV)
+        try createPipeline(
+            renderPass: renderPass,
+            vertex: (vertSPIRV, vertexEntryPoint),
+            fragment: (fragSPIRV, fragmentEntryPoint)
+        )
     }
 
     deinit {
@@ -61,10 +76,11 @@ public final class CompositePipeline {
     }
 
     private func createDescriptorSetLayout() throws {
-        // One COMBINED_IMAGE_SAMPLER per slot — binding i samples slot i's VkImage
+        // One COMBINED_IMAGE_SAMPLER per slot — binding firstBinding + i
+        // samples slot i's VkImage
         let bindings: [VkDescriptorSetLayoutBinding] = (0..<slotCount).map { i in
             var b = VkDescriptorSetLayoutBinding()
-            b.binding         = UInt32(i)
+            b.binding         = UInt32(firstBinding + i)
             b.descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER
             b.descriptorCount = 1
             b.stageFlags      = VkShaderStageFlags(VK_SHADER_STAGE_FRAGMENT_BIT.rawValue)
@@ -95,24 +111,25 @@ public final class CompositePipeline {
 
     private func createPipeline(
         renderPass: VkRenderPass,
-        vertSPIRV:  [UInt32],
-        fragSPIRV:  [UInt32]
+        vertex:     (spirv: [UInt32], entryPoint: String),
+        fragment:   (spirv: [UInt32], entryPoint: String)
     ) throws {
-        let vertModule = try ShaderModuleLoader.load(device: device, spirv: vertSPIRV)
-        let fragModule = try ShaderModuleLoader.load(device: device, spirv: fragSPIRV)
+        let vertModule = try ShaderModuleLoader.load(device: device, spirv: vertex.spirv)
+        let fragModule = try ShaderModuleLoader.load(device: device, spirv: fragment.spirv)
         defer {
             vkDestroyShaderModule(device, vertModule, nil)
             vkDestroyShaderModule(device, fragModule, nil)
         }
 
-        try "main".withCString { entry in
+        try vertex.entryPoint.withCString { vertEntry in
+        try fragment.entryPoint.withCString { fragEntry in
             let stages: [VkPipelineShaderStageCreateInfo] = [
                 {
                     var s = VkPipelineShaderStageCreateInfo()
                     s.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO
                     s.stage = VK_SHADER_STAGE_VERTEX_BIT
                     s.module = vertModule
-                    s.pName = entry
+                    s.pName = vertEntry
                     return s
                 }(),
                 {
@@ -120,7 +137,7 @@ public final class CompositePipeline {
                     s.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO
                     s.stage = VK_SHADER_STAGE_FRAGMENT_BIT
                     s.module = fragModule
-                    s.pName = entry
+                    s.pName = fragEntry
                     return s
                 }()
             ]
@@ -210,6 +227,7 @@ public final class CompositePipeline {
                 }
             }
         }
+        }
     }
 
     // MARK: Descriptor set
@@ -275,7 +293,7 @@ public final class CompositePipeline {
                 var w = VkWriteDescriptorSet()
                 w.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET
                 w.dstSet          = set
-                w.dstBinding      = UInt32(i)
+                w.dstBinding      = UInt32(firstBinding + i)
                 w.descriptorCount = 1
                 w.descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER
                 w.pImageInfo      = infoBuf.baseAddress!.advanced(by: i)

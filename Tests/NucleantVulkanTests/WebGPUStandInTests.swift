@@ -627,6 +627,63 @@ struct WebGPUStandInTests {
         #expect(vkGetFenceStatus(core.device, fence) == VK_NOT_READY)
     }
 
+    // MARK: Composite
+
+    /// The window's composite shader, through the bridge's translation: an
+    /// image goes onto the target as it is stored, its first texel at the
+    /// top left, and where the viewport puts it.
+    @Test func compositeShaderDrawsAnImageAsItIsStored() throws {
+        let core = try VulkanCore(imageCount: 1)
+        let width = 8, height = 4
+        var source: [UInt8] = []
+        for i in 0..<(width * height) { source += [UInt8(i * 8), UInt8(255 - i * 8), UInt8(i * 3 + 1), 255] }
+        let image = try TestImage(core, width: width, height: height,
+                                  usage: VK_IMAGE_USAGE_TRANSFER_DST_BIT.rawValue | VK_IMAGE_USAGE_SAMPLED_BIT.rawValue)
+        defer { image.destroy(core) }
+        let staging = upload(core, source, VK_BUFFER_USAGE_TRANSFER_SRC_BIT)
+        defer { staging.destroy(device: core.device) }
+        core.withOneTimeCommands { cmd in
+            var region = VkBufferImageCopy()
+            region.imageSubresource = colorLayer
+            region.imageExtent = VkExtent3D(width: UInt32(width), height: UInt32(height), depth: 1)
+            vkCmdCopyBufferToImage(cmd, staging.buffer, image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region)
+        }
+
+        // Twice as wide as the image: it is drawn into the right half.
+        let target = try ColorTarget(core, width: width * 2, height: height)
+        defer { target.destroy(core) }
+        let shader = CompositePipeline.nodeImageShader
+        let composite = try CompositePipeline(
+            context: core, slotCount: 1, renderPass: target.pass.renderPass!,
+            vertSPIRV: shader.words, fragSPIRV: shader.words,
+            vertexEntryPoint: shader.vertexEntryPoint, fragmentEntryPoint: shader.fragmentEntryPoint,
+            firstBinding: shader.imageBinding
+        )
+        let set = try composite.allocateNodeDescriptorSet()
+        defer { vkDestroyDescriptorPool(core.device, set.pool, nil) }
+        composite.updateDescriptorSet(set.set, imageViews: [image.view])
+
+        core.withOneTimeCommands { cmd in
+            target.begin(cmd)
+            composite.record(
+                commandBuffer: cmd, descriptorSet: set.set,
+                viewport: VkViewport(x: Float(width), y: 0, width: Float(width), height: Float(height), minDepth: 0, maxDepth: 1),
+                scissor: VkRect2D(offset: VkOffset2D(x: 0, y: 0), extent: VkExtent2D(width: UInt32(width * 2), height: UInt32(height)))
+            )
+            vkCmdEndRenderPass(cmd)
+        }
+        let pixels = target.read(core)
+
+        for y in 0..<height {
+            for x in 0..<width {
+                // Nothing in the left half; the image, texel for texel, in the right.
+                #expect(rgba(pixels, width * 2, x, y) == [0, 0, 0, 0], "left \(x),\(y)")
+                let texel = Array(source[((y * width + x) * 4)..<((y * width + x) * 4 + 4)])
+                #expect(rgba(pixels, width * 2, width + x, y) == texel, "image \(x),\(y)")
+            }
+        }
+    }
+
     // MARK: Mapped memory
 
     /// Memory left mapped is sent at every submit, with whatever was written
