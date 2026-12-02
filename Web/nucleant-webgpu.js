@@ -879,9 +879,12 @@ class Bridge {
           pass.setStencilReference(logical.stencilReference);
           applied.stencilReference = logical.stencilReference;
         }
-        if (applied.blendConstant !== logical.blendConstant) {
-          pass.setBlendConstant(logical.blendConstant);
-          applied.blendConstant = logical.blendConstant;
+        // By value: every op that sets it brings a new array, usually of
+        // the same four numbers.
+        const constant = logical.blendConstant, given = applied.blendConstant;
+        if (!given || given[0] !== constant[0] || given[1] !== constant[1] || given[2] !== constant[2] || given[3] !== constant[3]) {
+          pass.setBlendConstant(constant);
+          applied.blendConstant = constant;
         }
       }
       for (let g = 0; g < pipeline.setCount; g++) {

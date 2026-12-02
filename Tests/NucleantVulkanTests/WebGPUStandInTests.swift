@@ -98,6 +98,48 @@ struct WebGPUStandInTests {
         }
     }
 
+    /// Four bands in one pass, one pipeline: two viewports inside the
+    /// target, one past its right edge, one inside again. The ones inside
+    /// need no remap and share what the first was given; the one past the
+    /// edge needs its own, and the one after it must not inherit that.
+    @Test func viewportsInsideAndPastTheEdgeEachMapTheirOwnWay() throws {
+        let core = try VulkanCore(imageCount: 1)
+        let target = try ColorTarget(core, width: 64, height: 48)
+        defer { target.destroy(core) }
+        let fragment = try compile("""
+        #version 450
+        layout(location = 0) in vec2 vTexCoord;
+        layout(location = 0) out vec4 fragColor;
+        void main() { fragColor = vec4(vTexCoord, 0.0, 1.0); }
+        """, .fragment)
+        let draw = try QuadDraw(core, pass: target.pass, fragment: fragment, pushConstantBytes: 0)
+        defer { draw.destroy(core) }
+
+        // (x, width) of each band's viewport, in the order drawn.
+        let bands: [(x: Float, width: Float)] = [(0, 16), (16, 16), (48, 32), (32, 16)]
+        core.withOneTimeCommands { cmd in
+            target.begin(cmd)
+            for band in bands {
+                var viewport = VkViewport(x: band.x, y: 0, width: band.width, height: 48, minDepth: 0, maxDepth: 1)
+                vkCmdSetViewport(cmd, 0, 1, &viewport)
+                draw.record(cmd)
+            }
+            vkCmdEndRenderPass(cmd)
+        }
+        let pixels = target.read(core)
+
+        for band in bands {
+            let first = Int(band.x), last = min(Int(band.x + band.width), 64) - 1
+            for x in [first, last] {
+                let u = (Double(x) + 0.5 - Double(band.x)) / Double(band.width)
+                let v = (24 + 0.5) / 48.0
+                let pixel = rgba(pixels, 64, x, 24)
+                #expect(close(pixel[0], u * 255) && close(pixel[1], v * 255) && pixel[3] == 255,
+                        "band at \(band.x): pixel \(x),24 = \(pixel), want u \(u) v \(v)")
+            }
+        }
+    }
+
     @Test func pushConstantsReachEveryDraw() throws {
         let core = try VulkanCore(imageCount: 1)
         let target = try ColorTarget(core, width: 32, height: 16)
@@ -318,6 +360,56 @@ struct WebGPUStandInTests {
         let pixel = rgba(target.read(core), 8, 4, 4)
 
         #expect(close(pixel[0], 0.25 * 255) && close(pixel[1], 0.5 * 255) && close(pixel[2], 0.75 * 255) && pixel[3] == 255, "\(pixel)")
+    }
+
+    /// Three strips: the constants set once hold for a second draw after
+    /// the same pipeline is bound again, and new ones reach the draw after
+    /// they are set.
+    @Test func blendConstantsHoldAcrossARebindAndChangeWhenSet() throws {
+        let core = try VulkanCore(imageCount: 1)
+        let target = try ColorTarget(core, width: 24, height: 8)
+        defer { target.destroy(core) }
+        let buffers = quadBuffers(core)
+        defer { buffers.forEach { $0.destroy(device: core.device) } }
+        var blend = VkPipelineColorBlendAttachmentState()
+        blend.blendEnable = VK_TRUE
+        blend.srcColorBlendFactor = VK_BLEND_FACTOR_CONSTANT_COLOR
+        blend.dstColorBlendFactor = VK_BLEND_FACTOR_ZERO
+        blend.colorBlendOp = VK_BLEND_OP_ADD
+        blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_CONSTANT_ALPHA
+        blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO
+        blend.alphaBlendOp = VK_BLEND_OP_ADD
+        blend.colorWriteMask = 0xF
+        let draw = try TestPipeline(core, renderPass: target.pass.renderPass!, colorShaders(), blend: blend)
+        defer { draw.destroy(core) }
+
+        func setConstants(_ cmd: VkCommandBuffer, _ constants: (Float, Float, Float, Float)) {
+            var constants = constants
+            withUnsafePointer(to: &constants) { $0.withMemoryRebound(to: Float.self, capacity: 4) { vkCmdSetBlendConstants(cmd, $0) } }
+        }
+        func strip(_ cmd: VkCommandBuffer, _ index: Int) {
+            var scissor = VkRect2D(offset: VkOffset2D(x: Int32(index * 8), y: 0), extent: VkExtent2D(width: 8, height: 8))
+            vkCmdSetScissor(cmd, 0, 1, &scissor)
+            buffers.draw(cmd, quad: 3)   // white
+        }
+        core.withOneTimeCommands { cmd in
+            target.begin(cmd)
+            draw.bind(cmd, width: 24, height: 8)
+            setConstants(cmd, (0.25, 0.5, 0.75, 1))
+            strip(cmd, 0)
+            draw.bind(cmd, width: 24, height: 8)
+            strip(cmd, 1)
+            setConstants(cmd, (1, 0.25, 0.5, 1))
+            strip(cmd, 2)
+            vkCmdEndRenderPass(cmd)
+        }
+        let pixels = target.read(core)
+
+        for (x, want) in [(4, [0.25, 0.5, 0.75]), (12, [0.25, 0.5, 0.75]), (20, [1, 0.25, 0.5])] {
+            let pixel = rgba(pixels, 24, x, 4)
+            #expect(close(pixel[0], want[0] * 255) && close(pixel[1], want[1] * 255) && close(pixel[2], want[2] * 255) && pixel[3] == 255,
+                    "strip at \(x): \(pixel), want \(want)")
+        }
     }
 
     @Test func vertexShaderWritingPointSizeStillDraws() throws {
