@@ -759,7 +759,8 @@ VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit(VkQueue queue, uint32_t submitCount
     free(readbacks.items);
     if (s->failed) return VK_ERROR_OUT_OF_HOST_MEMORY;
 
-    // Coherent memory: whatever the host wrote into still-mapped memory is
+    // Coherent memory (but for the mappings that flush what they write,
+    // which sent it then): whatever the host wrote into still-mapped memory is
     // visible to this submit, as on a Vulkan driver.
     vkw_flush_mapped(queue->device);
     uint32_t serial = nwg_queue_submit(s->words, s->count, s->arena, s->arenaSize);

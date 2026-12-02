@@ -8,6 +8,14 @@
 // stays mapped (coherent, persistent maps) at every vkQueueSubmit, before
 // the work that reads them. GPU writes into it come back through the
 // bridge's readback once the submit that wrote them finishes.
+//
+// Nothing here can see a write through a mapped pointer, so "at every
+// vkQueueSubmit" means the whole mapping, every time, changed or not. A
+// writer that says what it wrote — vkFlushMappedMemoryRanges, a no-op for
+// coherent memory on a Vulkan driver — gets exactly that sent, when it says
+// so, and from then on the mapping is not sent at submits: the one rule
+// here a driver doesn't have. A mapping flushed once is flushed after
+// every write, until it is unmapped.
 
 #if defined(__wasm__)
 
@@ -174,6 +182,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkMapMemory(
     }
     if (size == VK_WHOLE_SIZE) size = memory->size - offset;
     memory->mapped = 1;
+    memory->flushed = 0;
     memory->mapOffset = offset;
     memory->mapSize = size;
     memory->nextMapped = device->mappedMemories;
@@ -208,12 +217,34 @@ void vkw_memory_flush(VkDeviceMemory memory, uint64_t offset, uint64_t size) {
     }
 }
 
+VKAPI_ATTR VkResult VKAPI_CALL vkFlushMappedMemoryRanges(
+    VkDevice device, uint32_t memoryRangeCount, const VkMappedMemoryRange *pMemoryRanges) {
+    (void)device;
+    for (uint32_t i = 0; i < memoryRangeCount; i++) {
+        VkDeviceMemory memory = pMemoryRanges[i].memory;
+        if (!memory || !memory->mapped) continue;
+        uint64_t offset = pMemoryRanges[i].offset;
+        uint64_t end = memory->mapOffset + memory->mapSize;
+        if (offset >= end) continue;
+        uint64_t size = pMemoryRanges[i].size;
+        // VK_WHOLE_SIZE: to the end of the current mapping.
+        if (size == VK_WHOLE_SIZE || size > end - offset) size = end - offset;
+        // The mapping says what it wrote from here on (see the top of the
+        // file): this range now, nothing at submits.
+        memory->flushed = 1;
+        vkw_memory_flush(memory, offset, size);
+    }
+    return VK_SUCCESS;
+}
+
 void vkw_flush_mapped(VkDevice device) {
     for (VkDeviceMemory memory = device->mappedMemories; memory; memory = memory->nextMapped) {
         // Memory the GPU copies into is a readback target: its shadow is
         // what came back, and pushing it up again would overwrite newer GPU
         // results with older ones.
         if (memory->gpuWritten) continue;
+        // A mapping that flushes sent what it wrote when it wrote it.
+        if (memory->flushed) continue;
         vkw_memory_flush(memory, memory->mapOffset, memory->mapSize);
     }
 }

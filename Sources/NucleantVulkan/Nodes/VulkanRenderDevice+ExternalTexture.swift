@@ -255,6 +255,10 @@ extension VulkanRenderDevice {
         let byteCount = bytesPerRow * height
         guard let staging = node.stagingBuffer(byteCount: byteCount, device: self) else { return false }
         staging.mapped.copyMemory(from: pixels, byteCount: byteCount)
+        // The staging buffer stays mapped: say what of it this frame wrote.
+        if let stagingMemory = node.stagingMemory {
+            flushMapped(stagingMemory, offset: 0, byteCount: byteCount, of: node.stagingSize)
+        }
 
         return submitWrite(to: node) { cmd in
             var region = VkBufferImageCopy()

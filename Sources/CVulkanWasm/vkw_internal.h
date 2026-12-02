@@ -282,6 +282,7 @@ struct VkDeviceMemory_T {
     VkBuffer       buffers;              // bound buffers, linked through nextInMemory
     int            mapped;
     uint64_t       mapOffset, mapSize;
+    int            flushed;              // this mapping says what it wrote (vkFlushMappedMemoryRanges): not sent at submit
     int            gpuWritten;           // a GPU copy writes it: it is read back, not flushed
     VkDeviceMemory nextMapped;
 };
@@ -528,7 +529,7 @@ VkFormatFeatureFlags vkw_format_features(const nwg_device_info_t *info, VkFormat
 /// to every buffer bound to it.
 void vkw_memory_flush(VkDeviceMemory memory, uint64_t offset, uint64_t size);
 /// Flushes every currently-mapped host-visible memory (persistent maps) of
-/// `device` that the GPU does not write.
+/// `device` that the GPU does not write and that does not flush for itself.
 void vkw_flush_mapped(VkDevice device);
 
 #endif /* __wasm__ */
