@@ -153,15 +153,23 @@ public final class PixelBufferShaderNode<ContainerNode: RenderContainerNode>: Vu
         (slice % stagingSliceCount) * bytesPerFrame
     }
     
-    /// Copy the CPU backing store into a staging slice. Only the update
-    /// calls this, after the slice's render fence signalled — that fence
-    /// is the proof no in-flight copy still reads these bytes.
-    func stage(into slice: Int) {
+    /// Copy the CPU backing store into a staging slice, and say which
+    /// bytes that was: the staging buffer stays mapped, and the slice just
+    /// written is the only part of it that changed (`flushMapped`). Only
+    /// the update calls this, after the slice's render fence signalled —
+    /// that fence is the proof no in-flight copy still reads these bytes.
+    func stage(into slice: Int, device: Device) {
         pixels.withUnsafeBytes { source in
             stagingPointer
                 .advanced(by: stagingOffset(of: slice))
                 .copyMemory(from: source.baseAddress!, byteCount: bytesPerFrame)
         }
+        device.flushMapped(
+            stagingMemory,
+            offset: stagingOffset(of: slice),
+            byteCount: bytesPerFrame,
+            of: bytesPerFrame * stagingSliceCount
+        )
     }
 }
 
@@ -178,7 +186,7 @@ extension PixelBufferShaderNode {
         // This render slot's fence was waited at the top of the device's
         // render — the staging slice indexed by it is provably idle, so the
         // CPU copy here can't race the previous render's GPU read.
-        stage(into: device.frameIndex)
+        stage(into: device.frameIndex, device: device)
 
         // First upload ever: the image is still UNDEFINED and fully
         // overwritten by the copy, so discarding is correct. Afterwards

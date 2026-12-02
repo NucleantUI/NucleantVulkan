@@ -32,6 +32,9 @@ public final class VulkanRenderDevice<RenderNode: RenderContainerNode>: VulkanCo
     /// device. `nil` when the driver wouldn't make one, which those calls
     /// take as "no cache".
     public let pipelineCache:    VkPipelineCache?
+    /// The granularity a flushed range of mapped memory is given in
+    /// (`VkPhysicalDeviceLimits.nonCoherentAtomSize`).
+    private let flushAtom: Int
 
     /// Frames in flight for the device's own renders — per-frame resources
     /// allocated against it (a staging slice) are indexed by `frameIndex`.
@@ -90,6 +93,9 @@ public final class VulkanRenderDevice<RenderNode: RenderContainerNode>: VulkanCo
             throw VulkanEngineError.noPhysicalDevice
         }
         self.physicalDevice = gpu
+        var properties = VkPhysicalDeviceProperties()
+        vkGetPhysicalDeviceProperties(gpu, &properties)
+        self.flushAtom = max(Int(properties.limits.nonCoherentAtomSize), 1)
 
         // --- Queue family: graphics + compute (+ present) --------------------
         var familyCount: UInt32 = 0
@@ -466,8 +472,36 @@ public final class VulkanRenderDevice<RenderNode: RenderContainerNode>: VulkanCo
         return readPixels(of: node.image, width: Int(node.width), height: Int(node.height))
     }
 
-    /// A host-visible, coherent buffer of `byteCount` bytes, mapped. The
-    /// caller unmaps and frees it.
+    /// Say that `byteCount` bytes at `offset` of `memory`'s mapping were
+    /// written — for memory that stays mapped, after each write to it.
+    ///
+    /// On a Vulkan driver this is nothing: the memory the device makes is
+    /// coherent, and the driver sees a write as it happens. In the browser
+    /// nothing can see a write through a mapped pointer, and memory left
+    /// mapped is sent to the GPU whole at every submission, changed or not.
+    /// A mapping that says what it wrote has just that sent, when it says
+    /// so, and is not sent at submissions any more — so once a mapping is
+    /// flushed here, every later write to it has to be.
+    ///
+    /// `total` is the size the buffer over the mapping was made with; the
+    /// mapping itself must be of the whole allocation (`VK_WHOLE_SIZE`). The
+    /// range is widened to the driver's granularity, and runs to the end of
+    /// the mapping when that takes it past `total`.
+    func flushMapped(_ memory: VkDeviceMemory, offset: Int, byteCount: Int, of total: Int) {
+        guard byteCount > 0 else { return }
+        let start = offset / flushAtom * flushAtom
+        let end = (offset + byteCount + flushAtom - 1) / flushAtom * flushAtom
+        var range = VkMappedMemoryRange()
+        range.sType  = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE
+        range.memory = memory
+        range.offset = VkDeviceSize(start)
+        range.size   = end >= total ? VkDeviceSize(bitPattern: -1) /* VK_WHOLE_SIZE */ : VkDeviceSize(end - start)
+        vkFlushMappedMemoryRanges(device, 1, &range)
+    }
+
+    /// A host-visible, coherent buffer of `byteCount` bytes, mapped — the
+    /// whole allocation, so a range of it can be flushed (`flushMapped`).
+    /// The caller unmaps and frees it.
     func makeHostBuffer(
         byteCount: Int,
         usage:     VkBufferUsageFlagBits
@@ -498,7 +532,7 @@ public final class VulkanRenderDevice<RenderNode: RenderContainerNode>: VulkanCo
         }
         vkBindBufferMemory(device, buffer, memory, 0)
         var mapped: UnsafeMutableRawPointer?
-        guard vkMapMemory(device, memory, 0, VkDeviceSize(byteCount), 0, &mapped) == VK_SUCCESS, let mapped else {
+        guard vkMapMemory(device, memory, 0, VkDeviceSize(bitPattern: -1) /* VK_WHOLE_SIZE */, 0, &mapped) == VK_SUCCESS, let mapped else {
             vkFreeMemory(device, memory, nil)
             vkDestroyBuffer(device, buffer, nil)
             return nil

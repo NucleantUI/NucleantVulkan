@@ -18,12 +18,14 @@ import CVulkan
 @testable import NucleantVulkan
 
 /// One composite slot holding an `ExternalTextureNode` (written from the
-/// CPU, readable back) or an `ImageNode` (filled by a copy the device's
-/// render records).
+/// CPU, readable back), an `ImageNode` (filled by a copy the device's
+/// render records) or a `PixelBufferShaderNode` (written from the CPU,
+/// uploaded by the device's render).
 final class MetalTestSlot: RenderContainerNode, @unchecked Sendable {
     enum Context: RenderNodeContext {
         case texture(ExternalTextureNode<MetalTestSlot>)
         case image(ImageNode<MetalTestSlot>)
+        case pixels(PixelBufferShaderNode<MetalTestSlot>)
     }
 
     let id: Int
@@ -39,6 +41,7 @@ final class MetalTestSlot: RenderContainerNode, @unchecked Sendable {
         switch context {
         case .texture(let node): observe(node)
         case .image(let node):   observe(node)
+        case .pixels(let node):  observe(node)
         }
     }
 
@@ -46,6 +49,7 @@ final class MetalTestSlot: RenderContainerNode, @unchecked Sendable {
         switch context {
         case .texture(let node): node.update(device, slot: self, cmd: cmd)
         case .image(let node):   node.update(device, slot: self, cmd: cmd)
+        case .pixels(let node):  node.update(device, slot: self, cmd: cmd)
         }
     }
 
@@ -53,6 +57,7 @@ final class MetalTestSlot: RenderContainerNode, @unchecked Sendable {
         switch context {
         case .texture(let node): node.destroyResources(device)
         case .image(let node):   node.destroyResources(device)
+        case .pixels(let node):  node.destroyResources(device)
         }
     }
 
@@ -60,6 +65,7 @@ final class MetalTestSlot: RenderContainerNode, @unchecked Sendable {
         switch context {
         case .texture(let node): node.imageView
         case .image(let node):   node.imageView
+        case .pixels(let node):  node.imageView
         }
     }
 }
@@ -181,6 +187,23 @@ private func writtenTexture(
 
         engine.remove(id: 1)
         node.destroyResources(device)
+    }
+
+    /// Each frame written to a pixel-buffer node is what its image holds
+    /// after the render that uploads it — through both of the staging
+    /// buffer's slices and back to the first. 5 × 3, so a slice is 60
+    /// bytes: no multiple of any granularity a flushed range is given in.
+    @Test func pixelBufferNodeUploadsEachFrameItIsWritten() throws {
+        let device = try VulkanRenderDevice<MetalTestSlot>()
+        let node = try device.makePixelBufferNode(width: 5, height: 3)
+        let slot = MetalTestSlot.new(id: 7, context: .pixels(node))
+        for seed in [1, 2, 3] {
+            let frame = (0..<60).map { UInt8(($0 * 3 + seed * 50) % 256) }
+            frame.withUnsafeBytes { node.write(pixels: $0) }
+            device.render([slot])
+            #expect(device.readPixels(of: node, id: 7) == frame, "frame \(seed)")
+        }
+        slot.destroyResources(device: device)
     }
 
     @Test func enginesShareTheDeviceTheyAreGiven() throws {

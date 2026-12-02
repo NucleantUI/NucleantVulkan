@@ -115,8 +115,9 @@ extension VulkanRenderDevice {
         }
 
         // Staging: one buffer holding `imageCount` frame slices, HOST_VISIBLE
-        // + HOST_COHERENT (no flush bookkeeping), mapped for the node's whole
-        // lifetime.
+        // + HOST_COHERENT, mapped for the node's whole lifetime — all of the
+        // allocation, so the slice each upload writes can be flushed by
+        // itself (`flushMapped`).
         let bytesPerFrame = width * height * 4
         let stagingSize   = VkDeviceSize(bytesPerFrame * imageCount)
         var stagingBuffer: VkBuffer?
@@ -150,7 +151,7 @@ extension VulkanRenderDevice {
         vkBindBufferMemory(device, stagingBuffer, stagingMemory, 0)
 
         var mapped: UnsafeMutableRawPointer?
-        guard vkMapMemory(device, stagingMemory, 0, stagingSize, 0, &mapped) == VK_SUCCESS,
+        guard vkMapMemory(device, stagingMemory, 0, VkDeviceSize(bitPattern: -1) /* VK_WHOLE_SIZE */, 0, &mapped) == VK_SUCCESS,
               let mapped else {
             throw VulkanEngineError.memory
         }

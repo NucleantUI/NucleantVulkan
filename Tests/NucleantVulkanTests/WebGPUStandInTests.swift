@@ -627,7 +627,104 @@ struct WebGPUStandInTests {
         #expect(vkGetFenceStatus(core.device, fence) == VK_NOT_READY)
     }
 
+    // MARK: Mapped memory
+
+    /// Memory left mapped is sent at every submit, with whatever was written
+    /// to it — until the mapping flushes a range. From then on it says what
+    /// it wrote: a flushed range is sent, a write that isn't flushed is not.
+    /// A new mapping starts over.
+    @Test func mappingThatFlushesSendsWhatItFlushesAndNothingElse() throws {
+        let core = try VulkanCore(imageCount: 1)
+        // 64 px: 256-byte rows, which a copy reads from the GPU buffer —
+        // any other width is repacked from the host's own bytes.
+        let width = 64, height = 4, byteCount = 64 * 4 * 4
+        let image = try TestImage(core, width: width, height: height,
+                                  usage: VK_IMAGE_USAGE_TRANSFER_DST_BIT.rawValue | VK_IMAGE_USAGE_TRANSFER_SRC_BIT.rawValue)
+        defer { image.destroy(core) }
+        let transferSource = VkBufferUsageFlags(VK_BUFFER_USAGE_TRANSFER_SRC_BIT.rawValue)
+
+        /// What the image holds after the buffer is copied into it.
+        func uploaded(_ buffer: BufferAndMemory) -> [UInt8] {
+            core.withOneTimeCommands { cmd in
+                var region = VkBufferImageCopy()
+                region.imageSubresource = colorLayer
+                region.imageExtent = VkExtent3D(width: UInt32(width), height: UInt32(height), depth: 1)
+                vkCmdCopyBufferToImage(cmd, buffer.buffer, image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region)
+            }
+            return readPixels(core, image.image, width: width, height: height)
+        }
+        func map(_ buffer: BufferAndMemory) throws -> UnsafeMutableRawPointer {
+            var mapped: UnsafeMutableRawPointer?
+            #expect(vkMapMemory(core.device, buffer.memory, 0, VkDeviceSize(bitPattern: -1), 0, &mapped) == VK_SUCCESS)
+            return try #require(mapped)
+        }
+        func flush(_ buffer: BufferAndMemory, offset: Int = 0, size: VkDeviceSize = VkDeviceSize(bitPattern: -1)) {
+            var range = VkMappedMemoryRange()
+            range.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE
+            range.memory = buffer.memory
+            range.offset = VkDeviceSize(offset)
+            range.size = size
+            #expect(vkFlushMappedMemoryRanges(core.device, 1, &range) == VK_SUCCESS)
+        }
+        func all(_ value: UInt8) -> [UInt8] { [UInt8](repeating: value, count: byteCount) }
+
+        // Never flushed: every submit sends it.
+        let coherent = core.createBuffer(size: byteCount, usage: transferSource)
+        defer { coherent.destroy(device: core.device) }
+        let coherentBytes = try map(coherent)
+        coherentBytes.initializeMemory(as: UInt8.self, repeating: 10, count: byteCount)
+        #expect(uploaded(coherent) == all(10))
+        coherentBytes.initializeMemory(as: UInt8.self, repeating: 20, count: byteCount)
+        #expect(uploaded(coherent) == all(20))
+
+        // Flushed: what is flushed is sent, when it is flushed.
+        let flushing = core.createBuffer(size: byteCount, usage: transferSource)
+        defer { flushing.destroy(device: core.device) }
+        var bytes = try map(flushing)
+        bytes.initializeMemory(as: UInt8.self, repeating: 30, count: byteCount)
+        flush(flushing)
+        #expect(uploaded(flushing) == all(30))
+        // Written and not flushed: the submit sends nothing of it.
+        bytes.initializeMemory(as: UInt8.self, repeating: 40, count: byteCount)
+        #expect(uploaded(flushing) == all(30))
+        // The lower half flushed: only that arrives.
+        flush(flushing, offset: byteCount / 2, size: VkDeviceSize(byteCount / 2))
+        let halves = uploaded(flushing)
+        #expect(Array(halves[..<(byteCount / 2)]) == [UInt8](repeating: 30, count: byteCount / 2))
+        #expect(Array(halves[(byteCount / 2)...]) == [UInt8](repeating: 40, count: byteCount / 2))
+        flush(flushing)
+        #expect(uploaded(flushing) == all(40))
+
+        // Unmapped and mapped again, it is as any mapping is before a flush.
+        vkUnmapMemory(core.device, flushing.memory)
+        bytes = try map(flushing)
+        bytes.initializeMemory(as: UInt8.self, repeating: 50, count: byteCount)
+        #expect(uploaded(flushing) == all(50))
+
+        vkUnmapMemory(core.device, flushing.memory)
+        vkUnmapMemory(core.device, coherent.memory)
+    }
+
     // MARK: Engine
+
+    /// Each frame written to a pixel-buffer node is what its image holds
+    /// after the render that uploads it — through both of the staging
+    /// buffer's slices and back to the first. 64 px wide, so the upload
+    /// reads the GPU's copy of the staging buffer: the bytes the node
+    /// flushed, not the host's.
+    @Test func pixelBufferNodeUploadsEachFrameItIsWritten() throws {
+        let engine = try VulkanRenderEngine<TestSlot>(canvasSelector: "#test-canvas", getSize: { (64, 48) })
+        let device = engine.renderDevice
+        let node = try device.makePixelBufferNode(width: 64, height: 4)
+        let slot = TestSlot(id: 7, context: .pixels(node))
+        for value in [UInt8(60), 120, 180] {
+            let frame = [UInt8](repeating: value, count: 64 * 4 * 4)
+            frame.withUnsafeBytes { node.write(pixels: $0) }
+            device.render([slot])
+            #expect(device.readPixels(of: node, id: 7) == frame, "frame of \(value)")
+        }
+        node.destroyResources(device)
+    }
 
     @Test func engineCompositesAPixelBufferNodeOntoTheCanvas() throws {
         let engine = try VulkanRenderEngine<TestSlot>(canvasSelector: "#test-canvas", getSize: { (64, 48) })
