@@ -270,6 +270,54 @@ private func writtenTexture(
         slot.destroyResources(device: device)
     }
 
+    /// The device's lookup of a memory type, from what it read once, names
+    /// the type the lookup that asks the GPU each time does.
+    @Test func memoryTypeLookupAgreesWithAskingTheGPU() throws {
+        let device = try VulkanRenderDevice<MetalTestSlot>()
+        let asking: any VulkanContext = device
+        let hostVisible = VkMemoryPropertyFlags(
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT.rawValue | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT.rawValue)
+        let deviceLocal = VkMemoryPropertyFlags(VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT.rawValue)
+        for properties in [hostVisible, deviceLocal, 0] {
+            // Every type allowed, then each one that has the properties alone.
+            let any = device.findMemoryType(typeFilter: UInt32.max, properties: properties)
+            #expect(any == asking.findMemoryType(typeFilter: UInt32.max, properties: properties))
+            let only = UInt32(1) << any
+            #expect(device.findMemoryType(typeFilter: only, properties: properties) == any)
+        }
+        let engine = try VulkanRenderEngine<MetalTestSlot>(device: device, metalLayer: makeLayer(width: 32, height: 32))
+        #expect(engine.findMemoryType(typeFilter: UInt32.max, properties: hostVisible)
+            == device.findMemoryType(typeFilter: UInt32.max, properties: hostVisible))
+    }
+
+    /// One-off submissions run one after another on the device's kept
+    /// command buffer and fence, each done when it returns — and one made
+    /// from inside another's body runs on a pair of its own.
+    @Test func oneTimeSubmitsReuseTheirCommandBuffer() throws {
+        let device = try VulkanRenderDevice<MetalTestSlot>()
+        let pixels = testPixels(seed: 6)
+        let node = try writtenTexture(pixels, on: device)
+
+        var ran = 0
+        let before = device.submitted
+        for _ in 0..<3 { device.oneTimeSubmit { _ in ran += 1 } }
+        #expect(ran == 3)
+        #expect(device.submitted == before + 3)
+
+        // Real work through it, twice over: the same bytes each time.
+        #expect(device.readExternalTexture(node) == pixels)
+        #expect(device.readExternalTexture(node) == pixels)
+
+        var inner = false
+        device.oneTimeSubmit { _ in
+            device.oneTimeSubmit { _ in inner = true }
+        }
+        #expect(inner)
+        #expect(device.readExternalTexture(node) == pixels)
+
+        node.destroyResources(device)
+    }
+
     /// A buffer `createBuffer` made comes back mapped and stays so: the
     /// seed is there to read, and `update` writes through the same mapping,
     /// the bytes it was given and no more.

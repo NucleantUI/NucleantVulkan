@@ -26,7 +26,6 @@ import wgpu_native
 #elseif !os(WASI)
 import CWgpu
 #endif
-import NucleantShader
 import CVulkan
 #if os(macOS) || os(iOS)
 import QuartzCore
@@ -77,6 +76,12 @@ public final class VulkanRenderEngine<RenderNode: RenderContainerNode>: VulkanCo
     /// Frames in flight — per-image resources (uniform buffers, descriptor
     /// sets) allocated against this context should be indexed by `frameIndex`.
     public let imageCount: Int
+
+    /// The device's lookup, which read the GPU's memory types once
+    /// (`VulkanRenderDevice.findMemoryType`).
+    public func findMemoryType(typeFilter: UInt32, properties: VkMemoryPropertyFlags) -> UInt32 {
+        renderDevice.findMemoryType(typeFilter: typeFilter, properties: properties)
+    }
 
     // MARK: Core objects
 
@@ -873,42 +878,24 @@ public final class VulkanRenderEngine<RenderNode: RenderContainerNode>: VulkanCo
         guard result == VK_SUCCESS else { throw VulkanEngineError.renderPass }
     }
 
-    /// What the composite draws for a node: its image's texel, unchanged —
-    /// premultiplied, as `CompositePipeline` blends it.
-    static var compositeFragmentSource: String {
-        """
-        #version 450
-        layout(location = 0) in vec2 vTexCoord;
-        layout(location = 0) out vec4 fragColor;
-        layout(binding = 0) uniform sampler2D nodeImage;
-
-        void main() {
-            fragColor = texture(nodeImage, vTexCoord);
-        }
-        """
-    }
-
     /// One-slot composite: each node draws a fullscreen alpha-blended quad
     /// sampling its own image, so slots can be appended without rebuilding
     /// the pipeline.
+    ///
+    /// The shader is `CompositePipeline.nodeImageShader`, compiled ahead of
+    /// time: nothing is compiled to put a window up.
     private func createCompositePipeline() throws {
-        guard
-            let vertSPIRV = VKShaderCompiler.shared.getDefaultVertexSPIRV(),
-            let fragSPIRV = VKShaderCompiler.shared.compile(
-                source:   Self.compositeFragmentSource,
-                stage:    .fragment,
-                filename: "engine_composite.frag"
-            ),
-            let renderPass
-        else {
-            throw VulkanEngineError.shaderCompile
-        }
+        guard let renderPass else { throw VulkanEngineError.renderPass }
+        let shader = CompositePipeline.nodeImageShader
         composite = try CompositePipeline(
             context:    self,
             slotCount:  1,
             renderPass: renderPass,
-            vertSPIRV:  vertSPIRV,
-            fragSPIRV:  fragSPIRV,
+            vertSPIRV:  shader.words,
+            fragSPIRV:  shader.words,
+            vertexEntryPoint:   shader.vertexEntryPoint,
+            fragmentEntryPoint: shader.fragmentEntryPoint,
+            firstBinding:  shader.imageBinding,
             pipelineCache: renderDevice.pipelineCache
         )
     }

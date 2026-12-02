@@ -35,6 +35,9 @@ public final class VulkanRenderDevice<RenderNode: RenderContainerNode>: VulkanCo
     /// The granularity a flushed range of mapped memory is given in
     /// (`VkPhysicalDeviceLimits.nonCoherentAtomSize`).
     private let flushAtom: Int
+    /// The property flags of each of the GPU's memory types, by index —
+    /// read once: they are the same for the device's whole life.
+    private let memoryTypeFlags: [VkMemoryPropertyFlags]
 
     /// Frames in flight for the device's own renders — per-frame resources
     /// allocated against it (a staging slice) are indexed by `frameIndex`.
@@ -63,6 +66,15 @@ public final class VulkanRenderDevice<RenderNode: RenderContainerNode>: VulkanCo
 
     private var renderCommandBuffers: [VkCommandBuffer?] = []
     private var renderFences:         [VkFence?]         = []
+
+    /// `oneTimeSubmit`'s command buffer and fence, made at its first call
+    /// and used again by every one after: each call waits for its own
+    /// submission before it returns, so the pair is free by then.
+    private var oneTimeCommandBuffer: VkCommandBuffer?
+    private var oneTimeFence:         VkFence?
+    /// A `oneTimeSubmit` is recording into the pair: one called from inside
+    /// its body makes a pair of its own.
+    private var oneTimeIsRecording = false
 
     // MARK: Submissions
 
@@ -96,6 +108,13 @@ public final class VulkanRenderDevice<RenderNode: RenderContainerNode>: VulkanCo
         var properties = VkPhysicalDeviceProperties()
         vkGetPhysicalDeviceProperties(gpu, &properties)
         self.flushAtom = max(Int(properties.limits.nonCoherentAtomSize), 1)
+        var memoryProperties = VkPhysicalDeviceMemoryProperties()
+        vkGetPhysicalDeviceMemoryProperties(gpu, &memoryProperties)
+        self.memoryTypeFlags = withUnsafeBytes(of: &memoryProperties.memoryTypes) { raw in
+            raw.bindMemory(to: VkMemoryType.self)
+                .prefix(Int(memoryProperties.memoryTypeCount))
+                .map(\.propertyFlags)
+        }
 
         // --- Queue family: graphics + compute (+ present) --------------------
         var familyCount: UInt32 = 0
@@ -221,6 +240,8 @@ public final class VulkanRenderDevice<RenderNode: RenderContainerNode>: VulkanCo
         for pending in pendingReleases { pending.release() }
         pendingReleases.removeAll()
         for fence in renderFences where fence != nil { vkDestroyFence(device, fence, nil) }
+        // Its command buffer goes with the pool.
+        if let oneTimeFence { vkDestroyFence(device, oneTimeFence, nil) }
         if let pipelineCache { vkDestroyPipelineCache(device, pipelineCache, nil) }
         vkDestroyDescriptorPool(device, descriptorPool, nil)
         vkDestroyCommandPool(device, commandPool, nil)
@@ -249,6 +270,20 @@ public final class VulkanRenderDevice<RenderNode: RenderContainerNode>: VulkanCo
             }
             renderFences.append(fence)
         }
+    }
+
+    // MARK: - Memory types
+
+    /// The index of a memory type `typeFilter` allows that has `properties`
+    /// — `VulkanContext.findMemoryType`, from what the device read of the
+    /// GPU's memory types when it was made, where that asks the GPU again
+    /// on every call. Every image and buffer made on the device asks.
+    public func findMemoryType(typeFilter: UInt32, properties: VkMemoryPropertyFlags) -> UInt32 {
+        for (index, flags) in memoryTypeFlags.enumerated()
+        where typeFilter & (UInt32(1) << UInt32(index)) != 0 && flags & properties == properties {
+            return UInt32(index)
+        }
+        fatalError("VulkanRenderDevice.findMemoryType: no suitable memory type")
     }
 
     // MARK: - Render
@@ -318,9 +353,58 @@ public final class VulkanRenderDevice<RenderNode: RenderContainerNode>: VulkanCo
         frameIndex = (frameIndex + 1) % imageCount
     }
 
-    /// Record `body` into a transient command buffer, submit it and wait for
-    /// it — that work only, not the queue: other windows' frames go on.
+    /// Record `body` into a command buffer, submit it and wait for it — that
+    /// work only, not the queue: other windows' frames go on.
+    ///
+    /// The command buffer and the fence are the device's own, kept from one
+    /// call to the next. A call made from inside another's `body` gets a
+    /// pair made for it alone.
     public func oneTimeSubmit(_ body: (VkCommandBuffer) -> Void) {
+        guard !oneTimeIsRecording, let (cmd, fence) = oneTimePair() else {
+            transientSubmit(body)
+            return
+        }
+        oneTimeIsRecording = true
+        vkResetCommandBuffer(cmd, 0)
+        var begin = VkCommandBufferBeginInfo()
+        begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO
+        begin.flags = VkCommandBufferUsageFlags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT.rawValue)
+        vkBeginCommandBuffer(cmd, &begin)
+        body(cmd)
+        vkEndCommandBuffer(cmd)
+        oneTimeIsRecording = false
+
+        // Waited for and reset: the pair is as it was made.
+        submitAndWait(cmd, fence: fence)
+    }
+
+    /// `oneTimeSubmit`'s kept command buffer and fence, made at the first
+    /// call. `nil` when either can't be made.
+    private func oneTimePair() -> (VkCommandBuffer, VkFence)? {
+        if let oneTimeCommandBuffer, let oneTimeFence { return (oneTimeCommandBuffer, oneTimeFence) }
+        var cmd: VkCommandBuffer?
+        var allocInfo = VkCommandBufferAllocateInfo()
+        allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO
+        allocInfo.commandPool = commandPool
+        allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY
+        allocInfo.commandBufferCount = 1
+        guard vkAllocateCommandBuffers(device, &allocInfo, &cmd) == VK_SUCCESS, let cmd else { return nil }
+        var fenceInfo = VkFenceCreateInfo()
+        fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO
+        var fence: VkFence?
+        guard vkCreateFence(device, &fenceInfo, nil, &fence) == VK_SUCCESS, let fence else {
+            var cmdOpt: VkCommandBuffer? = cmd
+            vkFreeCommandBuffers(device, commandPool, 1, &cmdOpt)
+            return nil
+        }
+        oneTimeCommandBuffer = cmd
+        oneTimeFence = fence
+        return (cmd, fence)
+    }
+
+    /// `oneTimeSubmit` with a command buffer and a fence made for this call
+    /// and freed after it.
+    private func transientSubmit(_ body: (VkCommandBuffer) -> Void) {
         var cmd: VkCommandBuffer?
         var allocInfo = VkCommandBufferAllocateInfo()
         allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO

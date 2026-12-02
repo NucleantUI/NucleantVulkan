@@ -94,6 +94,23 @@ private struct Target {
     }
 }
 
+/// The composite pipeline as a window's engine makes it: the shader
+/// compiled ahead of time, its image at the binding the shader names.
+@MainActor
+private func makeComposite(
+    on device: VulkanRenderDevice<MetalTestSlot>, renderPass: VkRenderPass,
+    pipelineCache: VkPipelineCache? = nil
+) throws -> CompositePipeline {
+    let shader = CompositePipeline.nodeImageShader
+    return try CompositePipeline(
+        context: device, slotCount: 1, renderPass: renderPass,
+        vertSPIRV: shader.words, fragSPIRV: shader.words,
+        vertexEntryPoint: shader.vertexEntryPoint, fragmentEntryPoint: shader.fragmentEntryPoint,
+        firstBinding: shader.imageBinding,
+        pipelineCache: pipelineCache
+    )
+}
+
 /// On the main actor, as `RenderDeviceTests` is: `VKShaderCompiler.shared`
 /// is not used from two tests at once.
 @MainActor
@@ -116,17 +133,7 @@ private struct Target {
         let renderPass = try #require(pass.renderPass)
         let framebuffer = try pass.makeFramebuffer(imageView: target.view, width: 4, height: 4)
 
-        let compiler = VKShaderCompiler.shared
-        let vertex = try #require(compiler.getDefaultVertexSPIRV())
-        let fragment = try #require(compiler.compile(
-            source: VulkanRenderEngine<MetalTestSlot>.compositeFragmentSource,
-            stage: .fragment,
-            filename: "composite_test.frag"
-        ))
-        let composite = try CompositePipeline(
-            context: device, slotCount: 1, renderPass: renderPass,
-            vertSPIRV: vertex, fragSPIRV: fragment
-        )
+        let composite = try makeComposite(on: device, renderPass: renderPass)
         let greySet = try composite.allocateNodeDescriptorSet()
         let blueSet = try composite.allocateNodeDescriptorSet()
         composite.updateDescriptorSet(greySet.set, imageViews: [grey.imageView])
@@ -165,6 +172,88 @@ private struct Target {
         blue.destroyResources(device)
     }
 
+    /// A pipeline made with separate words and `main` for both stages, at
+    /// binding 0 — what `CompositePipeline` took before it had a shader of
+    /// its own — still draws: the defaults are as they were.
+    @Test func separateStagesAtBindingZeroStillDraw() throws {
+        let device = try VulkanRenderDevice<MetalTestSlot>()
+        let grey = try filledTexture([200, 200, 200, 255], on: device)
+        let target = try Target(on: device)
+        let pass = try ColorAttachmentPass(device: device.device, format: VK_FORMAT_B8G8R8A8_UNORM)
+        let renderPass = try #require(pass.renderPass)
+        let framebuffer = try pass.makeFramebuffer(imageView: target.view, width: 4, height: 4)
+        let compiler = VKShaderCompiler.shared
+        let composite = try CompositePipeline(
+            context: device, slotCount: 1, renderPass: renderPass,
+            vertSPIRV: try #require(compiler.getDefaultVertexSPIRV()),
+            fragSPIRV: try #require(compiler.compile(
+                source: """
+                #version 450
+                layout(location = 0) in vec2 vTexCoord;
+                layout(location = 0) out vec4 fragColor;
+                layout(binding = 0) uniform sampler2D nodeImage;
+                void main() { fragColor = texture(nodeImage, vTexCoord); }
+                """,
+                stage: .fragment,
+                filename: "separate_stages_test.frag"
+            ))
+        )
+        let set = try composite.allocateNodeDescriptorSet()
+        composite.updateDescriptorSet(set.set, imageViews: [grey.imageView])
+        device.oneTimeSubmit { cmd in
+            pass.begin(cmd, framebuffer: framebuffer, width: 4, height: 4)
+            composite.record(
+                commandBuffer: cmd, descriptorSet: set.set,
+                viewport: VkViewport(x: 0, y: 0, width: 4, height: 4, minDepth: 0, maxDepth: 1),
+                scissor: VkRect2D(offset: VkOffset2D(x: 0, y: 0), extent: VkExtent2D(width: 4, height: 4))
+            )
+            vkCmdEndRenderPass(cmd)
+        }
+        let opaqueGrey = Array([[UInt8]](repeating: [200, 200, 200, 255], count: 16).joined())
+        #expect(device.readPixels(of: target.image, width: 4, height: 4) == opaqueGrey)
+
+        vkDestroyDescriptorPool(device.device, set.pool, nil)
+        vkDestroyFramebuffer(device.device, framebuffer, nil)
+        target.destroy(on: device)
+        grey.destroyResources(device)
+    }
+
+    /// An image goes onto the target as it is stored: its first texel at the
+    /// target's top left, each row and column where it was. 4 × 4, opaque,
+    /// every texel different.
+    @Test func imageKeepsItsPlaceAndOrientation() throws {
+        let device = try VulkanRenderDevice<MetalTestSlot>()
+        var source: [UInt8] = []
+        for i in 0..<16 { source += [UInt8(i * 16), UInt8(255 - i * 16), UInt8(i * 7 + 3), 255] }
+        let node = try device.makeExternalTextureNode(width: 4, height: 4)
+        #expect(source.withUnsafeBytes {
+            device.writeExternalTexture(node, bgra: $0.baseAddress!, width: 4, height: 4, bytesPerRow: 16)
+        })
+        let target = try Target(on: device)
+        let pass = try ColorAttachmentPass(device: device.device, format: VK_FORMAT_B8G8R8A8_UNORM)
+        let renderPass = try #require(pass.renderPass)
+        let framebuffer = try pass.makeFramebuffer(imageView: target.view, width: 4, height: 4)
+        let composite = try makeComposite(on: device, renderPass: renderPass)
+        let set = try composite.allocateNodeDescriptorSet()
+        composite.updateDescriptorSet(set.set, imageViews: [node.imageView])
+
+        device.oneTimeSubmit { cmd in
+            pass.begin(cmd, framebuffer: framebuffer, width: 4, height: 4)
+            composite.record(
+                commandBuffer: cmd, descriptorSet: set.set,
+                viewport: VkViewport(x: 0, y: 0, width: 4, height: 4, minDepth: 0, maxDepth: 1),
+                scissor: VkRect2D(offset: VkOffset2D(x: 0, y: 0), extent: VkExtent2D(width: 4, height: 4))
+            )
+            vkCmdEndRenderPass(cmd)
+        }
+        #expect(device.readPixels(of: target.image, width: 4, height: 4) == source)
+
+        vkDestroyDescriptorPool(device.device, set.pool, nil)
+        vkDestroyFramebuffer(device.device, framebuffer, nil)
+        target.destroy(on: device)
+        node.destroyResources(device)
+    }
+
     /// Each way this package makes a pipeline, handed the device's pipeline
     /// cache, leaves what the driver built for it in that cache: the cache
     /// grows with every pipeline made from a shader it hadn't seen.
@@ -195,16 +284,7 @@ private struct Target {
         var size = cached()
 
         // The window's composite.
-        let composite = try CompositePipeline(
-            context: device, slotCount: 1, renderPass: renderPass,
-            vertSPIRV: vertex,
-            fragSPIRV: try #require(compiler.compile(
-                source: VulkanRenderEngine<MetalTestSlot>.compositeFragmentSource,
-                stage: .fragment,
-                filename: "composite_cache_test.frag"
-            )),
-            pipelineCache: cache
-        )
+        let composite = try makeComposite(on: device, renderPass: renderPass, pipelineCache: cache)
         #expect(cached() > size, "CompositePipeline")
         size = cached()
 
