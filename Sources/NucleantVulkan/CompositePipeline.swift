@@ -283,21 +283,40 @@ public final class CompositePipeline {
 
     // MARK: Record
 
-    /// Call inside your render pass subpass. Binds pipeline + descriptor set,
-    /// sets dynamic viewport/scissor, draws the full-screen composite quad.
+    /// Bind the pipeline: once per render pass, before the first `draw`.
+    /// Every node is drawn with the same one.
+    public func bind(commandBuffer: VkCommandBuffer) {
+        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline)
+    }
+
+    /// Where the next draws land: the viewport a node's image is mapped to
+    /// and the scissor that cuts it. Both are dynamic state, so they hold
+    /// until set again — nodes sharing an area need them set once.
+    public func setArea(commandBuffer: VkCommandBuffer, viewport: VkViewport, scissor: VkRect2D) {
+        var vp = viewport
+        var sc = scissor
+        vkCmdSetViewport(commandBuffer, 0, 1, &vp)
+        vkCmdSetScissor(commandBuffer, 0, 1, &sc)
+    }
+
+    /// Draw one node's image into the area last set. Call after `bind` and
+    /// `setArea`, inside the render pass.
+    public func draw(commandBuffer: VkCommandBuffer, descriptorSet: VkDescriptorSet) {
+        var set: VkDescriptorSet? = descriptorSet
+        vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1, &set, 0, nil)
+        vkCmdDraw(commandBuffer, 6, 1, 0, 0)
+    }
+
+    /// `bind`, `setArea` and `draw` in one — for a single image. A pass that
+    /// draws many binds once and calls the other two itself.
     public func record(
         commandBuffer: VkCommandBuffer,
         descriptorSet: VkDescriptorSet,
         viewport:      VkViewport,
         scissor:       VkRect2D
     ) {
-        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline)
-        var set: VkDescriptorSet? = descriptorSet
-        vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1, &set, 0, nil)
-        var vp = viewport
-        var sc = scissor
-        vkCmdSetViewport(commandBuffer, 0, 1, &vp)
-        vkCmdSetScissor(commandBuffer, 0, 1, &sc)
-        vkCmdDraw(commandBuffer, 6, 1, 0, 0)
+        bind(commandBuffer: commandBuffer)
+        setArea(commandBuffer: commandBuffer, viewport: viewport, scissor: scissor)
+        draw(commandBuffer: commandBuffer, descriptorSet: descriptorSet)
     }
 }

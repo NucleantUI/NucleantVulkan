@@ -40,10 +40,10 @@ public protocol RenderContainerNode: AnyObject, Identifiable, Observable, Sendab
     /// a window, ahead of its composite; without one, on its own.
     func update(device: Device, cmd: VkCommandBuffer)
     
-    // recordComposite lives on the engine, not here: sampling a node's
+    // The composite lives on the engine, not here: sampling a node's
     // published image onto the swapchain is identical for every node kind
     // (it only needs `getImageView()`), so it's engine-generic — see
-    // VulkanRenderEngine.recordComposite(of:). Per-node work that actually
+    // VulkanRenderEngine.recordCompositePass. Per-node work that actually
     // differs (canvas draw + layout barriers) is what `update` carries.
     
     /// Free the slot's node. Never called by a window: the node is the
