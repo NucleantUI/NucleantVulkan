@@ -222,6 +222,10 @@ public final class VulkanRenderEngine<RenderNode: RenderContainerNode>: VulkanCo
     /// misaligns every other set's Metal argument-buffer offset.
     private var nodeSets: [Int: (set: VkDescriptorSet, view: VkImageView, pool: VkDescriptorPool)] = [:]
 
+    /// The swapchain in use was made because a present answered
+    /// `VK_SUBOPTIMAL_KHR` — see `rebuildsSwapchain`.
+    private var rebuiltForSuboptimal = false
+
     // MARK: - Init
 
     /// The shared, platform-agnostic designated init: everything from here
@@ -567,6 +571,7 @@ public final class VulkanRenderEngine<RenderNode: RenderContainerNode>: VulkanCo
             &imageIndex
         )
         if acquire == VK_ERROR_OUT_OF_DATE_KHR {
+            rebuiltForSuboptimal = false
             recreateSwapchain()
             return
         }
@@ -602,10 +607,46 @@ public final class VulkanRenderEngine<RenderNode: RenderContainerNode>: VulkanCo
             fence:           frameFence
         ) == VK_SUCCESS else { return }
         let present = presentFrame(imageIndex: imageIndex, frame: frame)
-        if present == VK_ERROR_OUT_OF_DATE_KHR || present == VK_SUBOPTIMAL_KHR {
+        if Self.rebuildsSwapchain(after: present, rebuiltForSuboptimal: &rebuiltForSuboptimal) {
             recreateSwapchain()
         }
         frameIndex = (frameIndex + 1) % Self.maxFrames
+    }
+
+    /// Whether the swapchain is made again after a present that answered
+    /// `present`.
+    ///
+    /// Out of date: always — the swapchain can't be presented to any more.
+    ///
+    /// Suboptimal — the image was presented, and a swapchain made now might
+    /// suit the surface better: once. A swapchain made in answer to it that
+    /// answers the same is as good as this surface gets, and is kept: making
+    /// it again would be a new swapchain on every frame, each one waiting
+    /// for the frames in flight first. That is the standing state on
+    /// Android with the device held away from its natural orientation: the
+    /// swapchain asks for no rotation of its own (`createSwapchain`), the
+    /// system's compositor turns it, and every present says so with
+    /// `VK_SUBOPTIMAL_KHR`.
+    ///
+    /// `rebuiltForSuboptimal` carries that between presents: set by the one
+    /// rebuild, cleared by a present with nothing to say and by anything
+    /// that makes the swapchain for another reason — a new size
+    /// (`ensureSwapchain`), out of date — after which a suboptimal answer
+    /// is news again.
+    static func rebuildsSwapchain(after present: VkResult, rebuiltForSuboptimal: inout Bool) -> Bool {
+        if present == VK_ERROR_OUT_OF_DATE_KHR {
+            rebuiltForSuboptimal = false
+            return true
+        }
+        if present == VK_SUBOPTIMAL_KHR {
+            if rebuiltForSuboptimal { return false }
+            rebuiltForSuboptimal = true
+            return true
+        }
+        if present == VK_SUCCESS {
+            rebuiltForSuboptimal = false
+        }
+        return false
     }
 
     // MARK: - Composite pass
@@ -881,13 +922,16 @@ public final class VulkanRenderEngine<RenderNode: RenderContainerNode>: VulkanCo
         if swapchain == nil {
             try? createSwapchain()
         } else if width > 0, height > 0, width != extent.width || height != extent.height {
+            // A surface of another size: what its swapchain answers to a
+            // present is to be heard afresh.
+            rebuiltForSuboptimal = false
             recreateSwapchain()
         }
     }
 
     /// The one place every resize path (the proactive check above, and the
     /// reactive VK_ERROR_OUT_OF_DATE_KHR/VK_SUBOPTIMAL_KHR recovery around
-    /// acquire/present) funnels through, so this is also the one place that
+    /// acquire/present — `rebuildsSwapchain` decides the latter) funnels through, so this is also the one place that
     /// needs to keep window-filling nodes matching the new extent — every
     /// window-filling node's own content otherwise has nothing else tracking
     /// the window's size (no widget-tree frame is involved for those), the

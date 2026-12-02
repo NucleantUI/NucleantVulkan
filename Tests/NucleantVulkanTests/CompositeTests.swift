@@ -260,6 +260,54 @@ private struct Target {
     }
 }
 
+/// When a present's answer makes the window's swapchain again.
+@Suite struct SwapchainRebuildTests {
+    private typealias Engine = VulkanRenderEngine<MetalTestSlot>
+
+    /// A device held turned on Android: every present of the unrotated
+    /// swapchain answers suboptimal. The first is answered with a new
+    /// swapchain, the ones after it are not.
+    @Test func suboptimalOnEveryPresentRebuildsOnce() {
+        var rebuilt = false
+        #expect(Engine.rebuildsSwapchain(after: VK_SUBOPTIMAL_KHR, rebuiltForSuboptimal: &rebuilt))
+        for _ in 0..<5 {
+            #expect(!Engine.rebuildsSwapchain(after: VK_SUBOPTIMAL_KHR, rebuiltForSuboptimal: &rebuilt))
+        }
+    }
+
+    /// Suboptimal again after presents that had nothing to say is news: one
+    /// more rebuild.
+    @Test func suboptimalAfterAQuietPresentRebuildsAgain() {
+        var rebuilt = false
+        #expect(Engine.rebuildsSwapchain(after: VK_SUBOPTIMAL_KHR, rebuiltForSuboptimal: &rebuilt))
+        #expect(!Engine.rebuildsSwapchain(after: VK_SUCCESS, rebuiltForSuboptimal: &rebuilt))
+        #expect(!rebuilt)
+        #expect(Engine.rebuildsSwapchain(after: VK_SUBOPTIMAL_KHR, rebuiltForSuboptimal: &rebuilt))
+        #expect(!Engine.rebuildsSwapchain(after: VK_SUBOPTIMAL_KHR, rebuiltForSuboptimal: &rebuilt))
+    }
+
+    /// Out of date always rebuilds, and the swapchain that follows is heard
+    /// afresh.
+    @Test func outOfDateAlwaysRebuilds() {
+        var rebuilt = false
+        #expect(Engine.rebuildsSwapchain(after: VK_SUBOPTIMAL_KHR, rebuiltForSuboptimal: &rebuilt))
+        #expect(Engine.rebuildsSwapchain(after: VK_ERROR_OUT_OF_DATE_KHR, rebuiltForSuboptimal: &rebuilt))
+        #expect(Engine.rebuildsSwapchain(after: VK_ERROR_OUT_OF_DATE_KHR, rebuiltForSuboptimal: &rebuilt))
+        #expect(!rebuilt)
+        #expect(Engine.rebuildsSwapchain(after: VK_SUBOPTIMAL_KHR, rebuiltForSuboptimal: &rebuilt))
+    }
+
+    /// A present that failed some other way changes nothing.
+    @Test func otherAnswersLeaveItAsItIs() {
+        var rebuilt = true
+        #expect(!Engine.rebuildsSwapchain(after: VK_ERROR_DEVICE_LOST, rebuiltForSuboptimal: &rebuilt))
+        #expect(rebuilt)
+        rebuilt = false
+        #expect(!Engine.rebuildsSwapchain(after: VK_SUCCESS, rebuiltForSuboptimal: &rebuilt))
+        #expect(!rebuilt)
+    }
+}
+
 /// Where a window's composite draws a node, and the nodes it leaves out
 /// because they cover no pixel there.
 @Suite struct CompositeAreaTests {
