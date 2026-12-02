@@ -257,12 +257,9 @@ private func readPixels(_ core: VulkanCore, _ image: VkImage, width: Int, height
         vkCmdCopyImageToBuffer(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, staging.buffer, 1, &region)
     }
     var out = [UInt8](repeating: 0, count: byteCount)
-    var mapped: UnsafeMutableRawPointer?
-    vkMapMemory(core.device, staging.memory, 0, VkDeviceSize(byteCount), 0, &mapped)
-    if let mapped {
+    if let mapped = staging.mapped {
         out.withUnsafeMutableBytes { $0.baseAddress?.copyMemory(from: mapped, byteCount: byteCount) }
     }
-    vkUnmapMemory(core.device, staging.memory)
     return out
 }
 

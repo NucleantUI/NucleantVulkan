@@ -291,7 +291,7 @@ public final class VulkanCore: VulkanContext {
 
     /// Copy an RGBA8 storage image back to host memory. The image is read from
     /// `VK_IMAGE_LAYOUT_GENERAL`; `withOneTimeCommands` fully syncs before the
-    /// returned bytes are mapped. Returns `width*height*4` bytes, row-major,
+    /// returned bytes are read. Returns `width*height*4` bytes, row-major,
     /// channel order R,G,B,A. Intended for tests / debugging, not the hot path.
     public func readbackRGBA8(_ image: StorageImage) -> [UInt8] {
         let byteCount = image.width * image.height * 4
@@ -311,15 +311,13 @@ public final class VulkanCore: VulkanContext {
                                    staging.buffer, 1, &region)
         }
 
+        // The buffer's own mapping: `createBuffer` leaves it mapped.
         var out = [UInt8](repeating: 0, count: byteCount)
-        var mapped: UnsafeMutableRawPointer?
-        vkMapMemory(device, staging.memory, 0, VkDeviceSize(byteCount), 0, &mapped)
-        if let mapped {
+        if let mapped = staging.mapped {
             out.withUnsafeMutableBytes { dst in
                 dst.baseAddress?.copyMemory(from: mapped, byteCount: byteCount)
             }
         }
-        vkUnmapMemory(device, staging.memory)
         return out
     }
 

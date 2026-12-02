@@ -15,6 +15,7 @@ import Testing
 import QuartzCore
 import Metal
 import CVulkan
+import VulkanCore
 @testable import NucleantVulkan
 
 /// One composite slot holding an `ExternalTextureNode` (written from the
@@ -204,6 +205,36 @@ private func writtenTexture(
             #expect(device.readPixels(of: node, id: 7) == frame, "frame \(seed)")
         }
         slot.destroyResources(device: device)
+    }
+
+    /// A buffer `createBuffer` made comes back mapped and stays so: the
+    /// seed is there to read, and `update` writes through the same mapping,
+    /// the bytes it was given and no more.
+    @Test func createdBufferStaysMappedAndUpdateWritesThroughIt() throws {
+        let device = try VulkanRenderDevice<MetalTestSlot>()
+        let usage = VkBufferUsageFlags(VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT.rawValue)
+        func held(_ buffer: BufferAndMemory, _ count: Int) throws -> [UInt8] {
+            Array(UnsafeRawBufferPointer(start: try #require(buffer.mapped), count: count))
+        }
+        // 300 bytes: no multiple of 256, which a flushed range is rounded to.
+        let seed = (0..<300).map { UInt8($0 % 251) }
+        let buffer = seed.withUnsafeBytes { device.createBuffer(size: 300, usage: usage, seed: $0.baseAddress) }
+        defer { buffer.destroy(device: device.device) }
+        let mapped = buffer.mapped
+        #expect(try held(buffer, 300) == seed)
+
+        let head = [UInt8](repeating: 7, count: 40)
+        head.withUnsafeBytes { buffer.update(device: device.device, data: $0.baseAddress!, bytes: 40) }
+        #expect(buffer.mapped == mapped)
+        #expect(try held(buffer, 300) == head + seed[40...])
+
+        let whole = [UInt8](repeating: 9, count: 300)
+        whole.withUnsafeBytes { buffer.update(device: device.device, data: $0.baseAddress!, bytes: 300) }
+        #expect(try held(buffer, 300) == whole)
+
+        let unseeded = device.createBuffer(size: 16, usage: usage)
+        defer { unseeded.destroy(device: device.device) }
+        #expect(unseeded.mapped != nil)
     }
 
     @Test func enginesShareTheDeviceTheyAreGiven() throws {

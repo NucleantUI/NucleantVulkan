@@ -54,19 +54,54 @@ public struct BufferAndMemory {
     public var buffer: VkBuffer?
     public var memory: VkDeviceMemory?
     public var size: VkDeviceSize = 0
+    /// The allocation, mapped — all of it, from when `createBuffer` made
+    /// the buffer until `destroy`. `nil` for one put together by hand, which
+    /// `update` then maps for each write. Don't map `memory` again while
+    /// this is set: read and write through it.
+    ///
+    /// What is written through it directly has to be said, as `update` says
+    /// it: `vkFlushMappedMemoryRanges` over the bytes written. A Vulkan
+    /// driver sees a write to this memory as it happens, the browser's
+    /// WebGPU does not, and the mapping is one that flushes from the start.
+    public var mapped: UnsafeMutableRawPointer?
 
     public init() {}
 
-    /// Copy `bytes` of `data` into the mapped allocation. Buffer must be
+    /// Copy `bytes` of `data` into the allocation. Buffer must be
     /// HOST_VISIBLE | HOST_COHERENT (how these helpers allocate it).
+    ///
+    /// A buffer `createBuffer` made is written through its standing mapping:
+    /// a copy, and the range said to be written. Nothing is mapped or
+    /// unmapped for it.
     public func update(device: VkDevice, data: UnsafeRawPointer, bytes: Int) {
         guard let memory else { return }
+        if let mapped {
+            mapped.copyMemory(from: data, byteCount: bytes)
+            flush(device: device, bytes: bytes)
+            return
+        }
         var mapped: UnsafeMutableRawPointer?
         vkMapMemory(device, memory, 0, VkDeviceSize(bytes), 0, &mapped)
         if let mapped { mapped.copyMemory(from: data, byteCount: bytes) }
         vkUnmapMemory(device, memory)
     }
 
+    /// Say that the first `bytes` bytes of the standing mapping were
+    /// written. Rounded up to 256, which every driver's granularity for a
+    /// flushed range divides (`nonCoherentAtomSize` is a power of two, 256
+    /// at most), and to the end of the mapping when that passes the buffer.
+    func flush(device: VkDevice, bytes: Int) {
+        guard let memory, bytes > 0 else { return }
+        let rounded = (bytes + 255) / 256 * 256
+        var range = VkMappedMemoryRange()
+        range.sType  = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE
+        range.memory = memory
+        range.offset = 0
+        range.size   = rounded >= Int(size) ? VkDeviceSize(bitPattern: -1) /* VK_WHOLE_SIZE */ : VkDeviceSize(rounded)
+        vkFlushMappedMemoryRanges(device, 1, &range)
+    }
+
+    /// Freeing the memory unmaps it.
     public func destroy(device: VkDevice) {
         if let buffer { vkDestroyBuffer(device, buffer, nil) }
         if let memory { vkFreeMemory(device, memory, nil) }
@@ -75,6 +110,9 @@ public struct BufferAndMemory {
 
 public extension VulkanContext {
     /// Create a HOST_VISIBLE|HOST_COHERENT buffer and optionally seed it.
+    /// The buffer comes back mapped (`BufferAndMemory.mapped`) and stays so:
+    /// one written every frame, a shader's uniforms, is then a copy a
+    /// write, with no map and unmap around it.
     /// Used for uniforms, SSBOs, and indirect buffers in the ports below.
     func createBuffer(size: Int,
                       usage: VkBufferUsageFlags,
@@ -110,7 +148,16 @@ public extension VulkanContext {
         }
         vkBindBufferMemory(device, out.buffer, out.memory, 0)
 
-        if let seed { out.update(device: device, data: seed, bytes: size) }
+        // All of the allocation, so a flushed range may run to its end.
+        vkMapMemory(device, out.memory, 0, VkDeviceSize(bitPattern: -1) /* VK_WHOLE_SIZE */, 0, &out.mapped)
+        if let seed {
+            out.update(device: device, data: seed, bytes: size)
+        } else {
+            // Flushed once, with nothing written yet: in the browser that
+            // is what makes this a mapping that says what it writes, and
+            // not one sent whole at every submission.
+            out.flush(device: device, bytes: size)
+        }
         return out
     }
 }
