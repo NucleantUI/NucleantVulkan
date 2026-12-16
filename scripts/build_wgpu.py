@@ -195,17 +195,26 @@ def lipo(dylibs: list[Path], out: Path) -> Path:
 def assemble_headers(src: Path, out_dir: Path) -> Path:
     """Lay out the CWgpu clang module: wgpu.h + webgpu.h (flat, since wgpu.h
     does `#include "webgpu.h"`) plus a modulemap named to match the existing
-    `import CWgpu` — so no Swift import churn."""
+    `import CWgpu` — so no Swift import churn.
+
+    The module map goes in a CWgpu/ folder, not beside the headers at the
+    root: Xcode copies every library xcframework's Headers/ into the one
+    $(BUILT_PRODUCTS_DIR)/include/, where a root module.modulemap collides
+    with any other xcframework's ("Multiple commands produce
+    '…/include/module.modulemap'"). Clang still finds it for `import CWgpu`,
+    in the folder named after the module. The headers stay at the root:
+    ThorVG's build reads them there (NucleantThorVG/scripts/build_thorvg.py).
+    scripts/check_xcode_build.py checks that an Xcode build takes it so."""
     if out_dir.exists():
         shutil.rmtree(out_dir)
-    out_dir.mkdir(parents=True)
+    (out_dir / "CWgpu").mkdir(parents=True)
     shutil.copy2(src / "ffi" / "wgpu.h", out_dir / "wgpu.h")
     shutil.copy2(src / "ffi" / "webgpu-headers" / "webgpu.h", out_dir / "webgpu.h")
-    (out_dir / "module.modulemap").write_text(
+    (out_dir / "CWgpu" / "module.modulemap").write_text(
         "// wgpu-native C API, exposed to Swift as `CWgpu` (module name kept so\n"
         "// `import CWgpu` in VulkanRenderEngine/WgpuContext is unchanged).\n"
         "module CWgpu {\n"
-        '    header "wgpu.h"\n'
+        '    header "../wgpu.h"\n'
         "    export *\n"
         "}\n"
     )
