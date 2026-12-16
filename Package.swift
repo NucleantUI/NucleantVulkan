@@ -112,108 +112,108 @@ let ANDROID_USE_AHARDWAREBUFFER = ProcessInfo.processInfo.environment["NUCLEANT_
 /// release.
 let releasedVulkan: [String: (url: String, checksum: String)] = [
     "MoltenVK.xcframework.zip": (
-        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.6/MoltenVK.xcframework.zip",
-        checksum: "92c7e284198df6f2446e49d7d330582e06aa76da6d4113f909770932f7365d8b"
+        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.7/MoltenVK.xcframework.zip",
+        checksum: "190a6954a509dd1d955e55c78eb9f382bf418f74901e4f0c1292204c4e39ddb5"
     ),
     "MoltenVK_lib.xcframework.zip": (
-        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.6/MoltenVK_lib.xcframework.zip",
-        checksum: "edb37f40bc0fb3f73cf5950a2e906d47930f91d6d1378fbd34dade811adcf6d8"
+        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.7/MoltenVK_lib.xcframework.zip",
+        checksum: "b2438e61f014e20f1b41108ea6e9d8b22e32dc58b4c6c5e460de9104183144a3"
     ),
     "shaderc-android-arm64-v8a.artifactbundle.zip": (
-        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.6/shaderc-android-arm64-v8a.artifactbundle.zip",
-        checksum: "823df4a9bc9ef7ce2277386679986323a1f9e26352a31de7ef6398914c23b010"
+        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.7/shaderc-android-arm64-v8a.artifactbundle.zip",
+        checksum: "6b512d52a42541fff8145a177fd14860f80a23f68ee89e35a67aa81b69326bdd"
     ),
     "shaderc-android-x86_64.artifactbundle.zip": (
-        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.6/shaderc-android-x86_64.artifactbundle.zip",
-        checksum: "5a5b049d672f392dc28a10320979e7119a3563911cc71c266aea4aa0a289cf0d"
+        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.7/shaderc-android-x86_64.artifactbundle.zip",
+        checksum: "00e6d0b6799d30c8bd6be167ffb0702006f127ef91917438a3a28751339afce1"
     ),
     "shaderc-linux-aarch64.artifactbundle.zip": (
-        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.6/shaderc-linux-aarch64.artifactbundle.zip",
-        checksum: "e57fd3ee0d7cf0291b084c5e47c0e252702f2a511ae656e0090d2065eb416165"
+        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.7/shaderc-linux-aarch64.artifactbundle.zip",
+        checksum: "0f46bd571a0081af799af6296bba516d44edac3afbf094104b00059c4d54ccd3"
     ),
     "shaderc-linux-x86_64.artifactbundle.zip": (
-        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.6/shaderc-linux-x86_64.artifactbundle.zip",
-        checksum: "012248b07c897bf1666e91de3c79ec8f7de1c1d47bcbe7ceb84063d5353eb008"
+        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.7/shaderc-linux-x86_64.artifactbundle.zip",
+        checksum: "9c4634069e74786727dae5948ecb953be0213f5f5ee6c5304aa5311364d61811"
     ),
     "shaderc-wasm32.artifactbundle.zip": (
-        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.6/shaderc-wasm32.artifactbundle.zip",
-        checksum: "a8d3ed4ac95e2f02742ff83304e9510114a1e0f48072a8ebe9971938b65f81f7"
+        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.7/shaderc-wasm32.artifactbundle.zip",
+        checksum: "56b42cdb50894ca50b66618004d4d9cb5003b4fa7a430a275fa23daa6922c183"
     ),
     "shaderc-windows-x86_64.artifactbundle.zip": (
-        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.6/shaderc-windows-x86_64.artifactbundle.zip",
-        checksum: "143aa16bff6a60f0140099d273ea09944ab9fec537663aaa00ffdacab9092b82"
+        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.7/shaderc-windows-x86_64.artifactbundle.zip",
+        checksum: "6b06903bf0846021fd9de2eca99e4db3f1a86f2b3d595655feffb19a5050460e"
     ),
     "shaderc.xcframework.zip": (
-        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.6/shaderc.xcframework.zip",
-        checksum: "e5c6d7dacd24196329b5d9e0d8ef623c0f00c2f7f9f931150cf2ee6d1c8ca3a7"
+        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.7/shaderc.xcframework.zip",
+        checksum: "15510b802b756ffbaff6d337b7e4d95d3b4a9467ab46f68e62f269c3019e51b9"
     ),
     "spirv-cross-android-arm64-v8a.artifactbundle.zip": (
-        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.6/spirv-cross-android-arm64-v8a.artifactbundle.zip",
-        checksum: "c48feb951f6606aac34a912738a9a3e88294224597ee34af4e7a9bdd42268120"
+        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.7/spirv-cross-android-arm64-v8a.artifactbundle.zip",
+        checksum: "4515c81e220aa18f0ee6e493b0404a03c912dfa54f1715849e8f2c644c8c3e6b"
     ),
     "spirv-cross-android-x86_64.artifactbundle.zip": (
-        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.6/spirv-cross-android-x86_64.artifactbundle.zip",
-        checksum: "2791654b702937e6fd31a04aab8dfe607c125558992d311b0e90309aa3fed160"
+        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.7/spirv-cross-android-x86_64.artifactbundle.zip",
+        checksum: "c6fa32a19803adfb1c8536eac668dad3188e6d7fd93ab9bd8765df464d57c8e4"
     ),
     "spirv-cross-linux-aarch64.artifactbundle.zip": (
-        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.6/spirv-cross-linux-aarch64.artifactbundle.zip",
-        checksum: "eba7cfcd7e41a153bc3803aff4e96eefdbe3e4d270d17a9d9cbc51c42f39ba0a"
+        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.7/spirv-cross-linux-aarch64.artifactbundle.zip",
+        checksum: "d5b077a5cec45f7829af48063f945c8bebccb7578c03dc58a3a1172dd9eb8eb2"
     ),
     "spirv-cross-linux-x86_64.artifactbundle.zip": (
-        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.6/spirv-cross-linux-x86_64.artifactbundle.zip",
-        checksum: "abba345181bbee99dc9d044ac55b24feb03ba550cdf252e108878ae21892844b"
+        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.7/spirv-cross-linux-x86_64.artifactbundle.zip",
+        checksum: "ec22c99aeccb95d3e6000ef95c3882428993731249422b1c068f0c4dfb15b94f"
     ),
     "spirv-cross-wasm32.artifactbundle.zip": (
-        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.6/spirv-cross-wasm32.artifactbundle.zip",
-        checksum: "aabfe51933fcf3354c41c947acb3e1b8ea0ec31f8847ab16efa787d65d8bfaf6"
+        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.7/spirv-cross-wasm32.artifactbundle.zip",
+        checksum: "113de988b8b9eb1ae63539f34b680cb36287b4ea77116ee159101ab91760b57e"
     ),
     "spirv-cross-windows-x86_64.artifactbundle.zip": (
-        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.6/spirv-cross-windows-x86_64.artifactbundle.zip",
-        checksum: "3fb4f86509a595852b8cc541ccc027fa49ac35bc910a9f709f9c2da674bc7e94"
+        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.7/spirv-cross-windows-x86_64.artifactbundle.zip",
+        checksum: "b2fe9aa3bfb030d582b8137fa7bd343a28c81266205f6f53883b70f0ae8017ba"
     ),
     "spirv-cross.xcframework.zip": (
-        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.6/spirv-cross.xcframework.zip",
-        checksum: "12f042983ab983e2ec9567a76a39f473319a21473eaae895a6d4bda74ab4f182"
+        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.7/spirv-cross.xcframework.zip",
+        checksum: "876f9005821bed4e5781d24820325862096e8a51767b5d9b54a5ca915864567f"
     ),
     "vulkan-loader-linux-aarch64.artifactbundle.zip": (
-        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.6/vulkan-loader-linux-aarch64.artifactbundle.zip",
-        checksum: "f614865a59636a9a954fcb79f256c203123ac76aad83164fdd2e209c834fc10c"
+        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.7/vulkan-loader-linux-aarch64.artifactbundle.zip",
+        checksum: "0345ba5011154d12fc516f5caed5bff4ad9b5b167a55c67abb56fcbf65d36f26"
     ),
     "vulkan-loader-linux-x86_64.artifactbundle.zip": (
-        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.6/vulkan-loader-linux-x86_64.artifactbundle.zip",
-        checksum: "a168262d495a67ff6daa07e5a5687b36891d70dc9987ccb7f7adb12de383e8dc"
+        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.7/vulkan-loader-linux-x86_64.artifactbundle.zip",
+        checksum: "213e965facabfc3f3b491400c0b94e18ad27073456cef89c3762a39bcfd51ef6"
     ),
     "vulkan-loader-windows-x86_64.artifactbundle.zip": (
-        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.6/vulkan-loader-windows-x86_64.artifactbundle.zip",
-        checksum: "e259106a6d046712cd975bfebd0cd4145a57359d25bfd27671f5726b6a6053f7"
+        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.7/vulkan-loader-windows-x86_64.artifactbundle.zip",
+        checksum: "2998de541152fc98ff1881ad10894723c25b1caac3ea4d92ebc14a816223feaa"
     ),
     "wgpu_native-android-arm64-v8a.artifactbundle.zip": (
-        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.6/wgpu_native-android-arm64-v8a.artifactbundle.zip",
-        checksum: "684f85e13e8e9ea35e30ee2eeb0a876d517220711dc55f703ebfac5216aa7ce4"
+        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.7/wgpu_native-android-arm64-v8a.artifactbundle.zip",
+        checksum: "b073be1093518fec3e01e544fcf5e14a5da017e1d6da1716350066c5d7ca26d3"
     ),
     "wgpu_native-android-x86_64.artifactbundle.zip": (
-        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.6/wgpu_native-android-x86_64.artifactbundle.zip",
-        checksum: "5f726f35cd9c73946fcfd788ec4e3b5b127aa37f41305b34faadf9742332773f"
+        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.7/wgpu_native-android-x86_64.artifactbundle.zip",
+        checksum: "8e8d19c7304560c8654f8c1a1d019f307e36f6d09e853e9bc6869e70eeeebbc1"
     ),
     "wgpu_native-linux-aarch64.artifactbundle.zip": (
-        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.6/wgpu_native-linux-aarch64.artifactbundle.zip",
-        checksum: "7a8ed6943a8a1ff3c8b2577393f318ba379bca2d6d1e4bbc49ed3dfc3ec6655a"
+        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.7/wgpu_native-linux-aarch64.artifactbundle.zip",
+        checksum: "cde412c3f5f3aacffafb79a5183140863d348c925657d0557726688d0d6ea6ca"
     ),
     "wgpu_native-linux-x86_64.artifactbundle.zip": (
-        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.6/wgpu_native-linux-x86_64.artifactbundle.zip",
-        checksum: "1f6d2ead72654cc93448515f00c912e5c5faa0db576eabd41bc26d7e473ed8be"
+        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.7/wgpu_native-linux-x86_64.artifactbundle.zip",
+        checksum: "fe909bd88fe59da915985d97e3407cdd9b68f849efd63e17c074b8ae49c98f45"
     ),
     "wgpu_native-windows-x86_64.artifactbundle.zip": (
-        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.6/wgpu_native-windows-x86_64.artifactbundle.zip",
-        checksum: "e5e33aacde9ed5cf4eedd7131e330b734c73bf259063f0a41b19551dec82839c"
+        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.7/wgpu_native-windows-x86_64.artifactbundle.zip",
+        checksum: "22435d5a5600811114819c39647ca6ee113d5cc2c5352759101323371c349e8b"
     ),
     "wgpu_native.xcframework.zip": (
-        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.6/wgpu_native.xcframework.zip",
-        checksum: "ea68488bef4d2b48b30ab18b18228b7b788103886f8778387751ba8ab2fd8828"
+        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.7/wgpu_native.xcframework.zip",
+        checksum: "2954f2a5c07902d4bb6b383b956334d25d418a683cf0290acbd1607991676903"
     ),
     "wgpu_native_framework.xcframework.zip": (
-        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.6/wgpu_native_framework.xcframework.zip",
-        checksum: "95fec1cbd43bc8f7bd419a134125b9c4110749d15fcb137c840af18834bed48d"
+        url: "https://github.com/NucleantUI/NucleantVulkan/releases/download/0.1.7/wgpu_native_framework.xcframework.zip",
+        checksum: "a7b1e7033bcadb8870483d707cd062148ecb3bdcd39fa051d186c0c631f97e44"
     ),
 ]
 
