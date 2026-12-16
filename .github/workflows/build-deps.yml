@@ -179,6 +179,10 @@ jobs:
           path: |
             dist/*.zip
             dist/fingerprint-*.txt
+      # Xcode copies each library xcframework's Headers/ into one include/:
+      # wgpu_native's must not collide with another's module.modulemap.
+      - name: Xcode build next to another xcframework
+        run: python scripts/check_xcode_build.py dist/wgpu_native.xcframework.zip
       - name: Install Swift ${{ env.SWIFT_VERSION }}
         run: |
           release="swift-${SWIFT_VERSION}-RELEASE"
