@@ -3,7 +3,7 @@
 
     python3 scripts/composite_shader_words.py composite.spv
 
-`composite.spv` is Shaders/composite.py as PyShader's compiler writes it (the
+`composite.spv` is Shaders/composite.py as PySpirv's compiler writes it (the
 command is at the top of that file). This rewrites the words in
 Sources/NucleantVulkan/CompositePipeline+Shader.swift, between its two
 marker lines, and nothing else in it.

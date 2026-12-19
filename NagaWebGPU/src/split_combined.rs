@@ -1,6 +1,6 @@
 //! Vulkan's `COMBINED_IMAGE_SAMPLER` is one descriptor; WebGPU has no such
 //! thing — a texture and a sampler are separate bindings. glslang (and
-//! PyShader) express it as a *global* of `OpTypeSampledImage`, which naga's
+//! PySpirv) express it as a *global* of `OpTypeSampledImage`, which naga's
 //! SPIR-V frontend does not read: it understands `OpSampledImage` made inside
 //! a function from a separate image and sampler.
 //!
