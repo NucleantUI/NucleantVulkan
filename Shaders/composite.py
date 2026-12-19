@@ -4,17 +4,17 @@
 #
 # Compiled ahead of time, its SPIR-V words checked in as
 # Sources/NucleantVulkan/CompositePipeline+Shader.swift, so a window goes up
-# without a shader compiler. After changing this file, with PyShader's
+# without a shader compiler. After changing this file, with PySpirv's
 # compiler:
 #
-#     pyshaderc Shaders/composite.py -o composite.spv --target graphics \
+#     pyspirvc Shaders/composite.py -o composite.spv --target graphics \
 #         --content-top-down --optimize -O --optimize --strip-debug
 #     python3 scripts/composite_shader_words.py composite.spv
 #
 # `--content-top-down`: a node's image is stored top row first, and `layer`
 # reads it so. The image is the module's one descriptor, at binding 2.
 
-from pyshader import *
+from pyspirv import *
 
 # The two triangles of a quad over the whole viewport, in y-up clip space.
 QUAD = [

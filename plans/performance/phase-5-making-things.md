@@ -67,7 +67,7 @@ lookup. The first is a shader compiler started and run for two shaders
 that never change, before the first frame can be drawn.
 
 **What to do.** Keep the two shaders as SPIR-V words in the source:
-written in PyShader, compiled once, the words checked in. The vertex
+written in PySpirv, compiled once, the words checked in. The vertex
 stage is six corners from the vertex index, the fragment stage one
 texture read. `CompositePipeline` already takes words. The engine then
 needs no compiler to put a window up.
